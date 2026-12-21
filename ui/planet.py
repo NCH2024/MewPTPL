@@ -24,7 +24,7 @@ class PlanetPanel:
         self.zoom = choice(
             "Khi quét tự động",
             [("max", "Toàn cảnh rồi zoom tối đa"), ("keep", "Giữ zoom hiện tại")],
-            "max",
+            "keep",
         )
         self.auto = button("Quét bản đồ tự động", self.collect, ft.Icons.PLAY_ARROW)
         self.stop = button("Hủy quét · F10", self.app.stop, ft.Icons.STOP, False)
@@ -35,7 +35,13 @@ class PlanetPanel:
         self.add_map = button("Thêm góc M vừa chụp", self.collect, ft.Icons.ADD, False)
         self.use_map = button("Dùng bản đồ đã ghép", self.accept, ft.Icons.CHECK)
         self.discard = ft.TextButton("Bỏ bản nháp", on_click=self.clear)
-        self.preview = ft.Container()
+        self.preview = ft.Container(alignment=ft.alignment.center)
+        self.draft_card = card(
+            section("Bản đồ nháp", ft.Icons.MAP_OUTLINED, "#83A5FC"),
+            self.preview,
+            self.use_map,
+            self.discard,
+        )
         self.status = note()
         self.sample = choice("Kiểm tra góc M", [])
         self.sample.on_change = self.choose
@@ -77,6 +83,7 @@ class PlanetPanel:
             rt.map_progress = text
 
         folder = None
+        warning = ""
         partial = False
         rt.map_progress = "Đang tìm các góc bản đồ…"
         self.app.sync()
@@ -85,6 +92,7 @@ class PlanetPanel:
                 scanner = MapScanner(rt.desktop, target, rt.cancel_map, progress)
                 shots = await asyncio.to_thread(scanner.run, self.zoom.value == "max")
                 folder = scanner.folder
+                warning = scanner.warning
             elif e.control is self.add_map:
                 frame = normalized(np.asarray(self.zones.shot))
                 if frame is None:
@@ -120,28 +128,29 @@ class PlanetPanel:
             atlas = await asyncio.to_thread(stitch, shots, rt.cancel_map, progress)
             if folder is not None and not rt.cancel_map.is_set():
                 await asyncio.to_thread(atlas.image.save, folder / "draft.png")
-            w, h = atlas.image.size
             src = await asyncio.to_thread(
                 self.render_image, atlas.image, self.app.prefs, [], "preview", None
             )
             if rt.cancel_map.is_set():
                 raise InterruptedError("Đã hủy quét.")
-            self.preview.content = ft.InteractiveViewer(
-                ft.Image(src_base64=src, width=268, height=268 * h / w),
-                width=268,
-                height=min(350, 268 * h / w),
-                max_scale=6,
-            )
             self.draft = atlas.image
+            self.preview.content = ft.InteractiveViewer(
+                ft.Image(src_base64=src), max_scale=6
+            )
+            self.zones.resize_images()
             self.partial = partial
             self.views = shots
             self.sample.options = [
                 ft.dropdown.Option(str(i), f"Góc {i + 1}") for i in range(len(shots))
             ]
             self.sample.value = None
-            self.status.value = ("Lần quét bị ngắt. " if partial else "") + (
-                f"Nháp · ghép {atlas.accepted}/{atlas.total} góc. Kiểm tra đường nối trước khi lưu. "
-                "Màu xám là khu vực chưa quét. Có thể chụp thêm góc M để bù."
+            self.status.value = (
+                (warning + " " if warning else "")
+                + ("Lần quét bị ngắt. " if partial else "")
+                + (
+                    f"Nháp · ghép {atlas.accepted}/{atlas.total} góc. Kiểm tra đường nối trước khi lưu. "
+                    "Màu xám là khu vực chưa quét. Có thể chụp thêm góc M để bù."
+                )
             )
         except Exception as exc:  # noqa: BLE001 - include native Win32 and MSS capture errors
             self.status.value = str(exc) + (
@@ -213,6 +222,7 @@ class PlanetPanel:
             busy or self.zones.shot is None or bool(self.sample.value)
         )
         self.use_map.visible = self.preview.visible = self.draft is not None
+        self.draft_card.visible = self.draft is not None
         self.discard.visible = self.draft is not None
         self.sample.visible = (
             bool(self.views) and self.app.prefs.layout == "planet" and not self.draft
@@ -220,6 +230,7 @@ class PlanetPanel:
         self.sample.disabled = self.use_map.disabled = self.discard.disabled = busy
         if rt.mapping:
             self.status.value = rt.map_progress
+        self.status.visible = bool(self.status.value)
 
     def controls(self):
         return card(
@@ -231,9 +242,6 @@ class PlanetPanel:
             self.auto,
             self.stop,
             self.status,
-            self.preview,
-            self.use_map,
-            self.discard,
             self.source,
             self.import_maps,
             note(

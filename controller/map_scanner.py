@@ -115,6 +115,8 @@ class MapScanner:
         self.seen = []
         self.steps = [225, 125]
         self.zoom = None
+        self.zoom_log = []
+        self.warning = ""
 
     def guard(self, delay=0):
         if delay:
@@ -134,26 +136,30 @@ class MapScanner:
         self.guard()
         return img
 
-    def stable(self, opening=False):
+    def stable(self, opening=False, zooming=False):
         prev = None
+        last_thumb = None
         count = 0
         for _ in range(36):
             self.guard(0.12)
             frame = normalized(self.capture())
             thumb = slider(frame) if frame is not None else None
             if thumb is None:
-                if not opening:
+                if not (opening or zooming):
                     raise RuntimeError("Mất bản đồ M. Đã dừng kéo.")
                 prev = None
                 continue
             small = thumbnail(frame)
             count = (
                 count + 1
-                if prev is not None and cv.absdiff(prev, small).mean() < 2.5
+                if prev is not None
+                and abs(thumb - last_thumb) <= 1
+                and cv.absdiff(prev, small).mean() < 2.5
                 else 1
             )
             prev = small
-            if count >= 3:
+            last_thumb = thumb
+            if count >= (4 if zooming else 3):
                 if self.zoom is not None and abs(thumb - self.zoom) > 3:
                     raise RuntimeError("Zoom đã thay đổi khi quét.")
                 return frame
@@ -167,11 +173,13 @@ class MapScanner:
             box["top"] + round(y * box["height"] / 540),
         )
 
-    def drag(self, frame, start, delta):
+    def prepare_mouse(self, frame, start, *, zoom=False):
         if self.device.down("mouse_left") or self.device.down("mouse_right"):
             raise RuntimeError("Hãy nhả các nút chuột trước khi quét.")
-        self.cursor(*start)
-        self.guard(0.06)
+        # Validate both zoom icons before hover can obscure one of them.
+        if not zoom:
+            self.cursor(*start)
+            self.guard(0.06)
         current = normalized(self.capture())
         knob = slider(current) if current is not None else None
         if (
@@ -179,10 +187,16 @@ class MapScanner:
             or abs(knob - slider(frame)) > 3
             or cv.absdiff(thumbnail(frame), thumbnail(current)).mean() > 5
         ):
-            raise RuntimeError("Ảnh M thay đổi trước khi kéo. Đã dừng.")
+            raise RuntimeError("Ảnh M thay đổi trước thao tác chuột. Đã dừng.")
+        if zoom:
+            self.cursor(*start)
+            self.guard(0.04)
         if self.device.down("mouse_left") or self.device.down("mouse_right"):
             raise RuntimeError("Hãy nhả các nút chuột trước khi quét.")
         self.guard()
+
+    def drag(self, frame, start, delta):
+        self.prepare_mouse(frame, start)
         self.device.key("mouse_left", True)
         try:
             self.guard(0.05)
@@ -203,16 +217,41 @@ class MapScanner:
         return self.stable()
 
     def zoom_to(self, frame, up):
-        for attempt in range(4):
+        # Use discrete +/- presses. The thumb can be obscured by hover or
+        # animation during a drag. Re-read it only after parking the pointer.
+        direction = "in" if up else "out"
+        stalled = 0
+        for attempt in range(21):
             thumb = slider(frame)
             if (up and thumb <= 207) or (not up and thumb >= 290):
                 return frame
-            if attempt == 3:
+            if stalled >= 2 or attempt == 20:
                 break
-            frame = self.drag(frame, (35, thumb), (0, (190 if up else 305) - thumb))
-        raise RuntimeError(
-            "Không chỉnh được zoom. Hãy đặt zoom thủ công và chọn giữ mức hiện tại."
-        )
+            self.progress(
+                f"{'Phóng to' if up else 'Thu nhỏ'} · bước {attempt + 1} · F10 dừng"
+            )
+            self.prepare_mouse(frame, (35, 169 if up else 328), zoom=True)
+            self.device.key("mouse_left", True)
+            try:
+                self.guard(0.075)
+            finally:
+                self.device.key("mouse_left", False)
+            self.cursor(100, 90)
+            self.guard(0.22)
+            frame = self.stable(zooming=True)
+            new = slider(frame)
+            self.zoom_log.append(
+                {"direction": direction, "before": thumb, "after": new}
+            )
+            change = (thumb - new) if up else (new - thumb)
+            if change < -2:
+                raise RuntimeError(
+                    "Zoom đổi ngược hướng. Đã dừng, hãy thử giữ zoom hiện tại."
+                )
+            stalled = stalled + 1 if change < 2 else 0
+        self.warning = "Không đạt mức zoom yêu cầu. Đã dùng mức ổn định hiện tại."
+        self.progress(self.warning)
+        return frame
 
     def save_tile(self, frame, row):
         sample = thumbnail(frame)
@@ -319,19 +358,36 @@ class MapScanner:
             )
             self.folder.mkdir(parents=True)
             status = "interrupted"
+            error = ""
+            phase = "zoom_out"
             try:
                 if auto_zoom:
                     self.progress("Chụp toàn cảnh và phóng to…")
                     frame = self.zoom_to(frame, False)
-                    Image.fromarray(frame).save(self.folder / "overview.png")
-                    frame = self.zoom_to(frame, True)
+                    if not self.warning:
+                        Image.fromarray(frame).save(self.folder / "overview.png")
+                        phase = "zoom_in"
+                        frame = self.zoom_to(frame, True)
                 self.zoom = slider(frame)
+                phase = "sweep"
                 self.sweep(frame)
                 self.guard()
                 status = "swept"
                 return self.tiles
+            except Exception as exc:
+                error = str(exc)
+                raise
             finally:
-                info = {"status": status, "slider_y": self.zoom, "tiles": self.log}
+                info = {
+                    "status": status,
+                    "slider_y": self.zoom,
+                    "tiles": self.log,
+                    "phase": phase,
+                    "error": error,
+                    "warning": self.warning,
+                    "zoom_steps": self.zoom_log,
+                    "size": [self.box["width"], self.box["height"]],
+                }
                 (self.folder / "scan.json").write_text(
-                    json.dumps(info, indent=2), encoding="utf-8"
+                    json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8"
                 )

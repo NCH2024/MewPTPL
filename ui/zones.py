@@ -154,7 +154,9 @@ class Zones:
         self.check = button("Kiểm tra trên ảnh vừa chụp", self.test, primary=False)
         self.confirm = button("Lưu lựa chọn", self.commit)
         self.undo = ft.TextButton("Hoàn tác", on_click=self.back)
-        self.viewer = ft.Container()
+        self.viewer = ft.Container(alignment=ft.alignment.center)
+        self.display_size = None
+        self.pair_tools = False
         self.items = ft.Column(spacing=3)
         self.sliders = {}
         for key, minimum, maximum, steps, factor in [
@@ -325,6 +327,23 @@ class Zones:
         )
         await self.draw()
 
+    def resize_images(self):
+        def fit(viewer, img, size):
+            w, h = size
+            scale = min(self.app.map_width / w, self.app.map_height / h)
+            viewer.width = img.width = w * scale
+            viewer.height = img.height = h * scale
+            return viewer.width, viewer.height
+
+        if self.planet.draft is not None:
+            preview = self.planet.preview.content
+            fit(preview, preview.content, self.planet.draft.size)
+        if self.display_size and isinstance(self.viewer.content, ft.InteractiveViewer):
+            viewer = self.viewer.content
+            self.width, self.height = fit(
+                viewer, viewer.content.content, self.display_size
+            )
+
     async def draw(self):
         shape = self.tool.value in SHAPES
         self.kind.visible = shape and self.app.prefs.layout == "planet"
@@ -336,14 +355,13 @@ class Zones:
             else "Chạm hai góc hoặc lần lượt các đỉnh. Cuộn để phóng to."
         )
         if image is None:
+            self.display_size = None
             self.viewer.content = note(
                 "Cần bản đồ tham chiếu."
                 if shape
                 else "Chưa có ảnh. Chọn cửa sổ ở tab Ghi trước."
             )
         else:
-            self.width = 268
-            self.height = self.width * image.height / image.width
             content = await asyncio.to_thread(
                 render_image,
                 image,
@@ -354,23 +372,21 @@ class Zones:
             )
             img = ft.Image(
                 src_base64=content,
-                width=self.width,
-                height=self.height,
                 fit=ft.ImageFit.FILL,
             )
             if (
                 isinstance(self.viewer.content, ft.InteractiveViewer)
-                and self.viewer.content.height == self.height
+                and self.display_size == image.size
             ):
                 self.viewer.content.content.content.src_base64 = content
             else:
                 self.viewer.content = ft.InteractiveViewer(
                     ft.GestureDetector(img, on_tap_up=self.point),
-                    width=self.width,
-                    height=self.height,
                     min_scale=1,
                     max_scale=6,
                 )
+            self.display_size = image.size
+            self.resize_images()
         self.app.sync()
 
     async def commit(self, e):
@@ -473,8 +489,12 @@ class Zones:
 
     def controls(self):
         s = self.sliders
+        tools = [self.tool, self.kind]
+        if self.pair_tools:
+            tools = [ft.Row(tools, spacing=12)]
         return [
             self.planet.controls(),
+            self.planet.draft_card,
             card(
                 section("Bảo tồn", ft.Icons.SHIELD_OUTLINED, "#28B58C"),
                 self.status,
@@ -483,8 +503,7 @@ class Zones:
                 self.info,
             ),
             card(
-                self.tool,
-                self.kind,
+                *tools,
                 self.viewer,
                 self.help,
                 self.name,

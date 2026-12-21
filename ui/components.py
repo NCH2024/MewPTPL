@@ -14,7 +14,11 @@ def note(text=""):
 
 def card(*children):
     return ft.Container(
-        ft.Column(list(children), spacing=11),
+        ft.Column(
+            list(children),
+            spacing=11,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
         padding=18,
         bgcolor=ft.Colors.SURFACE,
         border_radius=26,
@@ -23,12 +27,11 @@ def card(*children):
 
 def button(text, handler, icon=None, primary=True):
     cls = ft.FilledButton if primary else ft.OutlinedButton
-    return cls(text, on_click=handler, icon=icon, height=50, width=360)
+    return cls(text, on_click=handler, icon=icon, height=50)
 
 
 def choice(title, options, value=None):
     return ft.Dropdown(
-        width=310,
         label=title,
         value=value,
         options=[ft.dropdown.Option(k, v) for k, v in options],
@@ -39,7 +42,10 @@ def choice(title, options, value=None):
 
 
 def section(title, icon, accent):
-    return ft.Row([ft.Icon(icon, size=20, color=accent), label(title)], spacing=9)
+    return ft.Row(
+        [ft.Icon(icon, size=20, color=accent), ft.Container(label(title), expand=True)],
+        spacing=9,
+    )
 
 
 def header(title, subtitle):

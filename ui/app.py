@@ -38,7 +38,17 @@ class App:
         self.zones = Zones(self)
         self.tabs = [self.home, self.record, self.zones, self.model]
         self.error = ft.Text(color=RED, visible=False)
-        self.body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=14)
+        self.body = ft.Column(
+            scroll=ft.ScrollMode.AUTO,
+            spacing=14,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        self.root = ft.Container(
+            self.body, padding=16, expand=True, alignment=ft.alignment.top_center
+        )
+        self.wide = False
+        self.map_width = 268
+        self.map_height = 350
         self.nav = ft.NavigationBar(
             selected_index=0,
             on_change=self.render,
@@ -131,9 +141,88 @@ class App:
         await self.save()
         self.sync()
 
+    def layout(self):
+        # Page dimensions are logical client pixels, including under Windows DPI scaling.
+        width = self.page.width if isinstance(self.page.width, (int, float)) else 380
+        height = self.page.height if isinstance(self.page.height, (int, float)) else 780
+        i = self.nav.selected_index
+        limit = 1360 if i == 2 else 1080
+        available = max(240, min(limit, width - 32))
+        self.body.width = available
+        self.wide = available >= 760
+        left_width = (
+            min(435, round(available * 0.42)) if i == 2 else (available - 16) // 2
+        )
+        self.map_width = max(
+            150, available - (left_width + 16 if self.wide else 0) - 52
+        )
+        self.map_height = max(260, height - (375 if self.wide else 290))
+        # Flet sizes a Dropdown from its initial contents, which are often
+        # empty while the worker enumerates saved scans and game windows.
+        fields = (left_width if self.wide else available) - 36
+        for menu in (
+            self.home.mode,
+            self.record.fps,
+            self.model.models,
+            self.model.kind,
+            self.model.sessions,
+            self.model.epochs,
+            self.model.camera,
+            self.zones.layout,
+            self.zones.planet.source,
+            self.zones.planet.zoom,
+        ):
+            menu.width = fields
+        self.record.target.width = fields - 60
+        self.zones.planet.sample.width = self.map_width
+        self.zones.kind.width = self.zones.tool.width = (
+            (self.map_width - 12) / 2
+            if self.wide and available >= 960
+            else self.map_width
+        )
+        self.zones.pair_tools = self.wide and available >= 960
+        self.zones.resize_images()
+        cards = self.tabs[i].controls()
+        if self.wide:
+            if i == 0:
+                left, right = cards[:1], cards[1:]
+            elif i == 1:
+                left, right = [cards[0], *cards[2:]], [cards[1]]
+            elif i == 2:
+                scan, draft, areas, editor, location, stuck = cards
+                left, right = [scan, areas, location, stuck], [draft, editor]
+            else:
+                left, right = cards[:2], cards[2:]
+            cards = [
+                ft.Row(
+                    [
+                        ft.Column(
+                            left,
+                            width=left_width,
+                            spacing=14,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        ),
+                        ft.Column(
+                            right,
+                            expand=True,
+                            spacing=14,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        ),
+                    ],
+                    spacing=16,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                )
+            ]
+        self.body.controls = [header(*TITLES[i]), self.error, *cards]
+
+    async def resize(self, e):
+        if not self.closed:
+            self.layout()
+            self.sync()
+
     async def render(self, e=None):
         i = self.nav.selected_index
-        self.body.controls = [header(*TITLES[i]), self.error, *self.tabs[i].controls()]
+        self.layout()
         self.sync()
         if i == 2:
             await self.zones.planet.list_sessions()
@@ -152,6 +241,8 @@ async def build(page, desktop, preview=False):
     if not preview:
         page.window.width = 380
         page.window.height = 780
+        page.window.min_width = 355
+        page.window.min_height = 440
     error = ""
     try:
         prefs = Preferences() if preview else await asyncio.to_thread(Preferences.load)
@@ -170,11 +261,12 @@ async def build(page, desktop, preview=False):
     page.on_disconnect = app.shutdown
     page.navigation_bar = app.nav
     app.style()
-    page.add(ft.Container(app.body, padding=16, expand=True))
+    page.add(app.root)
     await app.record.scan()
     await app.model.scan()
     await app.zones.load()
     await app.render()
+    page.on_resized = app.resize
     await asyncio.to_thread(app.hooks.start)
     page.run_task(app.monitor)
     return app

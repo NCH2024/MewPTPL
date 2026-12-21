@@ -29,6 +29,7 @@ class Globe(Desktop):
         )
         self.x, self.y = 110, 50
         self.zoom = 245
+        self.zoom_step = 15
         self.events = []
         self.held = set()
         self.interrupt = None
@@ -77,7 +78,10 @@ class Globe(Desktop):
         sx, sy = self.start
         dx, dy = self.pos[0] - sx, self.pos[1] - sy
         if sx == 35:
-            self.zoom = max(201, min(294, self.zoom + dy))
+            assert sy in (169, 328) and (dx, dy) == (0, 0)
+            self.zoom = max(
+                201, min(294, self.zoom + (1 if sy == 328 else -1) * self.zoom_step)
+            )
         else:
             self.x = max(0, min(460, self.x - dx))
             self.y = max(0, min(190, self.y - dy))
@@ -107,6 +111,8 @@ def test_automatic_zoom_and_snake(scanner):
     assert not (scanner.folder / "actions.jsonl").exists()
     info = json.loads((scanner.folder / "scan.json").read_text())
     assert info["status"] == "swept"
+    assert info["zoom_steps"][-1]["after"] == 201
+    assert not info["error"] and not info["warning"]
     assert not interrupted(scanner.folder)
     assert len(saved) == len(shots) == 9
     assert [item["row"] for item in info["tiles"]] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
@@ -114,6 +120,59 @@ def test_automatic_zoom_and_snake(scanner):
     atlas = stitch(saved)
     assert atlas.accepted == 9
     np.testing.assert_allclose(atlas.image.size, (1105, 565), atol=2)
+
+
+def test_stalled_zoom_uses_only_stable_scale(scanner):
+    scanner.desktop.zoom = 294
+    scanner.desktop.zoom_step = 0
+    shots = scanner.run(True)
+    assert len(shots) == 9 and all(slider(frame) == 294 for frame in shots)
+    info = json.loads((scanner.folder / "scan.json").read_text())
+    assert len(info["zoom_steps"]) == 2
+    assert info["warning"] and info["status"] == "swept"
+
+
+def test_zoom_retries_observation_without_extra_clicks(scanner, monkeypatch):
+    game = scanner.desktop
+    game.zoom = 294
+    game.zoom_step = 100
+    original = game.grab
+    delays = [None, 275, 241, 210]
+
+    def transition(camera, box):
+        frame = original(camera, box)
+        if getattr(game, "pos", None) == (35, 169):
+            frame[155:181, 20:50] = 0
+        if game.zoom == 201 and delays:
+            y = delays.pop(0)
+            frame[182:314, 23:48] = 40
+            if y is not None:
+                cv.circle(frame, (35, y), 12, (245, 200, 99), -1)
+        return frame
+
+    monkeypatch.setattr(game, "grab", transition)
+    monkeypatch.setattr(scanner, "sweep", lambda frame: None)
+    scanner.run(True)
+    assert game.events == [("mouse_left", True), ("mouse_left", False)]
+    assert scanner.zoom == 201 and not delays
+
+
+def test_f10_during_zoom_releases_mouse_and_records_cause(scanner, monkeypatch):
+    game = scanner.desktop
+    game.zoom = 294
+    original = game.key
+
+    def interrupt(key, down):
+        original(key, down)
+        if down:
+            scanner.cancel.set()
+
+    monkeypatch.setattr(game, "key", interrupt)
+    with pytest.raises(InterruptedError):
+        scanner.run(True)
+    info = json.loads((scanner.folder / "scan.json").read_text())
+    assert info["phase"] == "zoom_in" and info["error"] and not info["tiles"]
+    assert not game.held
 
 
 @pytest.mark.parametrize("error", ["stop", "focus", "resize", "lost_map", "input"])

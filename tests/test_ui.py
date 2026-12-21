@@ -10,6 +10,38 @@ from tests.test_safety import texture
 from ui.app import build
 
 
+def test_resize_editor_and_draft_preserves_normalized_points():
+    async def scenario():
+        page = Mock(window=SimpleNamespace(), width=364, height=742)
+        app = await build(page, Desktop(), preview=True)
+        app.nav.selected_index = 2
+        await app.render()
+        z = app.zones
+        from tests.test_planet import screen
+
+        z.shot = Image.fromarray(screen())
+        await z.planet.collect(SimpleNamespace(control=z.planet.add_map))
+        z.reference = z.planet.draft
+        z.tool.value = "rectangle"
+        await z.switch(None)
+        initial = z.width
+        assert not app.wide and z.planet.zoom.value == "keep"
+        await z.point(SimpleNamespace(local_x=z.width * 0.2, local_y=z.height * 0.4))
+        for width, height in [(1920, 1009), (816, 620), (364, 742)]:
+            page.width, page.height = width, height
+            await page.on_resized(None)
+            assert app.wide == (width > 800)
+            assert (z.width > initial) == app.wide
+            assert z.width == z.planet.preview.content.width
+            assert z.height <= app.map_height + 0.01
+            assert z.planet.draft_card.visible
+        await z.point(SimpleNamespace(local_x=z.width * 0.8, local_y=z.height * 0.7))
+        assert z.points == [[0.2, 0.4], [0.8, 0.7]]
+        await app.shutdown(None)
+
+    asyncio.run(scenario())
+
+
 def test_calibration_and_theme(tmp_path, monkeypatch):
     monkeypatch.setattr("config.preferences.PROFILES", tmp_path)
     monkeypatch.setattr("ui.zones.PROFILES", tmp_path)
