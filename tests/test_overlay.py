@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -12,10 +13,78 @@ from ai.inference import Action
 from config.preferences import Preferences
 from controller.input_executor import DRY
 from controller.runtime import Runtime
-from overlay.detection import Box, Detector, suppress
+from overlay.detection import Box, Detector, decode_regions, suppress
 from overlay.render import Frame, Placement, draw, prediction_line, rectangles
 from tests.test_phase1 import Desktop
 from ui.app import build
+
+
+def test_region_classes_overlap_and_separate_trunks():
+    maps = np.zeros((4, 32, 56), np.float32)
+    maps[0, 11:24, 24:30] = 0.99
+    maps[0, 15:21, 12:15] = 0.99
+    maps[1, 12:26, 15:40] = 1
+    maps[2, 10:25, 2:8] = 1
+    maps[2, 10:25, 11:17] = 1
+    maps[2, 14:16, 8:11] = 0.86
+    maps[3, 14:20, 24:29] = 0.99
+    boxes = decode_regions(["Nhân vật", "Luống hoa", "Thân cây", "Tre"], maps)
+    assert sorted(b.label for b in boxes) == sorted(
+        ["Nhân vật", "Luống hoa", "Thân cây", "Thân cây"]
+    )
+    assert next(b for b in boxes if b.label == "Nhân vật").bounds == (
+        24 / 56,
+        11 / 32,
+        30 / 56,
+        24 / 32,
+    )
+    maps[0, 0, 0] = np.nan
+    with pytest.raises(ValueError):
+        decode_regions(["a", "b", "c", "d"], maps)
+
+
+def test_region_model_uses_rgb_and_clears_without_evidence(monkeypatch, tmp_path):
+    folder = tmp_path / "regions"
+    folder.mkdir()
+    (folder / "objects.json").write_text(
+        json.dumps({"size": [448, 256], "labels": ["Nhân vật"]}), encoding="utf8"
+    )
+    net = Mock()
+    monkeypatch.setattr("overlay.detection.session", lambda path: net)
+    maps = np.zeros((1, 1, 32, 56), np.float32)
+    maps[0, 0, 8:18, 24:30] = 0.99
+    net.run.return_value = [maps]
+    image = np.zeros((360, 640, 3), np.uint8)
+    image[:150, :, 0] = 255
+    detector = Detector(tmp_path)
+    try:
+        assert detector.detect(image)[0].label == "Nhân vật"
+        tensor = net.run.call_args.args[1]["frames"]
+        assert tensor.shape == (1, 3, 256, 448)
+        assert tensor[0, 0, 0, 0] > 0 > tensor[0, 2, 0, 0]
+        assert not detector.detect(image * 0)
+        net.run.assert_called_once()
+        maps[:] = 0
+        assert not detector.detect(image)
+    finally:
+        detector.close()
+
+
+def test_region_training_respects_holdout(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from ai import train_objects
+
+    monkeypatch.setattr(train_objects, "ROOT", tmp_path)
+    (tmp_path / "holdout").mkdir()
+    (tmp_path / "holdout" / "locked.txt").touch()
+    path = tmp_path / "train.json"
+    for image in ["locked/frame.jpg", "../other/frame.jpg", "locked/nested/image.jpg"]:
+        path.write_text(
+            json.dumps({"items": [{"image": image, "boxes": []}], "labels": ["Tre"]}),
+            encoding="utf8",
+        )
+        with pytest.raises(ValueError, match="reserved"):
+            train_objects.load_labels(path)
 
 
 def test_visual_matches_follow_object_and_release_blank(tmp_path):

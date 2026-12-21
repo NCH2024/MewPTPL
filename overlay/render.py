@@ -110,10 +110,14 @@ def draw(frame, size, popup):
     pw, ph = dimensions(size)
     s = ph / 92
     small = font(round(12 * s), True)
-    tags = []
-    for obj, (x, y, u, v) in zip(frame.boxes, rectangles(frame.boxes, size)):
+    # Draw all outlines first so a later overlapping box cannot cross a label.
+    outlines = []
+    for obj, rect in zip(frame.boxes, rectangles(frame.boxes, size)):
         color = "#FFCF72" if obj.label.startswith("HUD ") else "#5BF3CE"
-        pen.rectangle((x, y, u, v), outline=color, width=2)
+        pen.rectangle(rect, outline=color, width=2)
+        outlines.append((obj, rect, color))
+    tags = []
+    for obj, (x, y, u, v), color in outlines:
         label = fit(f"{obj.label}  {obj.score:.2f}", small, min(190, w - 10))
         tw = round(small.getlength(label)) + 12
         th = round(22 * s)

@@ -73,9 +73,19 @@ Khi phóng to cửa sổ MewPTPL, các tab tự chuyển sang hai cột. Trong *
 2. Ở **Home**, chọn **Dry-Run**, bật **Popup dự đoán trên game** và **Khung và nhãn đối tượng**. Nhấn **Bắt đầu**. Cửa sổ chính tự thu nhỏ và tạm bỏ ghim. Chuyển về game trong 15 giây. Không cần mở M.
 3. Popup né chuột và hiển thị dự đoán sau 8 khung hình. Khi chưa thấy M, trạng thái khóa lệnh vẫn cho phép quan sát. Dry-Run không gửi phím hoặc chuột. **F10** dừng và khôi phục cửa sổ chính. Đổi kích thước game hoặc chuyển ứng dụng sẽ dừng phiên. Khung quá 300 ms bị ẩn.
 
-Nhãn xanh chỉ vùng khớp mẫu trong cảnh. Nhãn vàng có chữ HUD chỉ biểu tượng giao diện. Số bên cạnh là điểm tương đồng hình ảnh. Bộ so khớp OpenCV hoạt động độc lập với mô hình dự đoán thao tác và không điều khiển game. Các góc nhìn mới, vật bị che, thay đổi kích thước hoặc ánh sáng có thể làm mất nhãn hay nhận nhầm.
+Nhãn xanh khoanh vật thể trong cảnh. Nhãn vàng có chữ HUD chỉ biểu tượng giao diện. Khi Home hiện **ONNX vùng**, mô hình riêng chạy trên CPU ở 448 × 256 để tìm nhân vật, thân cây, tre, luống hoa và xương rồng. Khung luống hoa có thể bao gồm nhiều cây. Điểm trên nhãn là trung bình tín hiệu trong vùng được chọn hoặc độ tương đồng với ảnh mẫu. Điểm 0,99 vẫn có thể sai, nhất là khi vật bị che, ở xa hoặc sát nhau. Các khung chỉ dùng để quan sát trong Dry-Run và không điều khiển game.
 
 Ảnh mẫu nằm cục bộ ở `data/overlay/<tên nhãn>/*.png`, tách riêng khỏi ảnh huấn luyện. Cắt sát một đối tượng trên ảnh ghi 960 × 540, từ 16 × 12 tới 600 × 450 px. Đặt tên thư mục bắt đầu bằng `HUD ` cho mẫu giao diện. Đợt chạy kế tiếp nạp tối đa 48 mẫu đầu theo tên. Máy chưa có mẫu vẫn xem được popup dự đoán. Mẫu cá nhân không kèm theo kho Git.
+
+#### Huấn luyện riêng cho các khung nhận diện
+
+Lưu tệp `datasets/vision_01/train.json` theo cấu trúc dưới đây. Mỗi ảnh có đường dẫn tính từ `datasets/` và danh sách các khung theo thứ tự mã lớp từ 0, trái, trên, phải, dưới trên hệ tọa độ 320 × 180. Ghi đủ các vật nhìn thấy. Dùng danh sách rỗng cho cảnh không có vật cần học. Các ảnh không cần nhãn phím. Dành riêng phiên khác để đánh giá.
+
+```json
+{"labels":["Nhân vật","Thân cây","Tre","Luống hoa","Xương rồng"],"items":[{"image":"ten_phien/0000123.jpg","boxes":[[0,141,65,179,145],[1,30,52,76,139]]}]}
+```
+
+Sau khi cài `requirements-train.txt`, chạy `.venv\Scripts\python.exe -m ai.train_objects datasets/vision_01/train.json datasets/vision_01/run2`. Lần đầu torchvision cần tải trọng số MobileNetV3-Small nếu chưa có trong bộ nhớ đệm. Nên bắt đầu với một tập nhỏ vì các đặc trưng được giữ trong RAM. Sau khi có dòng `Verified ONNX`, sao lưu cặp tệp cũ rồi chép cả `objects.onnx` và `objects.json` vào `data/overlay/regions/`. Bắt đầu lại Dry-Run để nạp cặp tệp mới. Khi không có cả hai tệp, ứng dụng dùng ảnh mẫu như trước. Tệp mô hình và ảnh huấn luyện chỉ lưu trên máy.
 
 Lớp nổi là cửa sổ Windows riêng cho phép nhấp xuyên. Khi khởi động, ứng dụng kiểm tra đường chụp MSS bằng ô màu nhỏ. Nếu Windows không cho tách lớp nổi khỏi ảnh đầu vào, tắt **Popup dự đoán trên game** để xem trong Home. Chế độ toàn màn hình độc quyền có thể che lớp nổi.
 

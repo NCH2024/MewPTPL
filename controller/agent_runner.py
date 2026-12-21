@@ -224,9 +224,11 @@ class AgentRunner:
                 if detector:
                     objects = " · ".join(f"{b.label} {b.score:.2f}" for b in boxes) or (
                         "Chưa khớp đối tượng"
-                        if detector.patterns or detector.names
+                        if detector.regions or detector.patterns or detector.names
                         else "Chưa có mẫu trong data/overlay"
                     )
+                    if detector.regions:
+                        objects = "ONNX vùng · " + objects
             self.status = Status(
                 f"{mode} · {policy.provider.replace('ExecutionProvider', '')}",
                 decision.state,

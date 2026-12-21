@@ -1,5 +1,6 @@
 """Local appearance matching. Boxes are observations, never controller inputs."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,7 +9,10 @@ import cv2 as cv
 import numpy as np
 from PIL import Image
 
+from ai.dataset import MEAN, STD
+from ai.inference import session
 from config.preferences import DATA
+from safety.planet import normalized
 
 TEMPLATES = DATA / "overlay"
 SIZE = (320, 180)
@@ -46,13 +50,101 @@ def suppress(boxes):
     return tuple(kept)
 
 
+def decode_regions(labels, maps):
+    """Keep separate classes even when a player stands in a flower bed."""
+    if maps.shape != (len(labels), 32, 56) or not np.isfinite(maps).all():
+        raise ValueError("Đầu ra nhận diện không hợp lệ")
+    found = []
+    for label, mask in zip(labels, maps):
+        # Adjacent trunks often touch at the edges of the coarse training boxes.
+        # Find their cores first, then restore a margin on each side.
+        trunk = label == "Thân cây"
+        cutoff = 0.91 if label == "Luống hoa" else 0.80
+        binary = (mask >= cutoff).astype(np.uint8)
+        if trunk:
+            _, groups, sizes, _ = cv.connectedComponentsWithStats(
+                binary, connectivity=4
+            )
+            wide = sizes[:, cv.CC_STAT_WIDTH][groups] >= 11
+            binary[wide & (mask < 0.985)] = 0
+        _, ids, stats, _ = cv.connectedComponentsWithStats(binary, connectivity=4)
+        candidates = []
+        for index, (x, y, w, h, n) in enumerate(stats[1:].tolist(), 1):
+            if n < 7 or w < 2 or h < 3 or n < 0.36 * w * h:
+                continue
+            component = ids == index
+            values = mask[component]
+            peak = values.max()
+            if peak < 0.975:
+                continue
+            if label == "Nhân vật":
+                if h < 5 or w > 15 or w > h or n < 14:
+                    continue
+            elif label == "Luống hoa":
+                if n < 18 or w < 5 or y + h < 9 or peak < 0.998:
+                    continue
+            elif label in ("Tre", "Xương rồng"):
+                if h < 9 or w > 0.8 * h or peak < 0.999:
+                    continue
+            elif trunk and (h < 4 or w > 1.3 * h or w > 16 or y >= 25):
+                continue
+            pad = 1 if trunk and (wide[component].any() or w <= 5) else 0
+            bounds = (
+                max(0, x - pad) / 56,
+                max(0, y - pad) / 32,
+                min(56, x + w + pad) / 56,
+                min(32, y + h + pad) / 32,
+            )
+            candidates.append((n, Box(label, bounds, float(values.mean()))))
+        if label == "Nhân vật" and candidates:
+            found.append(max(candidates, key=lambda pair: pair[0] * pair[1].score)[1])
+        else:
+            found.extend(box for _, box in candidates)
+    return sorted(found, key=lambda b: -b.score)
+
+
+class RegionModel:
+    def __init__(self, folder):
+        meta = json.loads((folder / "objects.json").read_text(encoding="utf8"))
+        self.labels = meta["labels"]
+        if (
+            meta["size"] != [448, 256]
+            or not isinstance(self.labels, list)
+            or not self.labels
+            or not all(
+                isinstance(s, str) and s and not s.startswith("HUD ")
+                for s in self.labels
+            )
+            or len(set(self.labels)) != len(self.labels)
+        ):
+            raise ValueError("Cấu hình nhận diện không tương thích")
+        self.net = session(folder / "objects.onnx")
+
+    def detect(self, rgb):
+        image = cv.resize(rgb, (448, 256), interpolation=cv.INTER_AREA)
+        tensor = (image.astype(np.float32) / 255 - MEAN) / STD
+        maps = self.net.run(["regions"], {"frames": tensor.transpose(2, 0, 1)[None]})[0]
+        return decode_regions(self.labels, maps[0])
+
+
 class Detector:
-    """Search at reduced resolution, then verify color agreement."""
+    """Learned regions for gameplay and template matching for icons and extra classes."""
 
     def __init__(self, root: Path = TEMPLATES):
+        folder = root / "regions"
+        self.regions = None
+        replaced = set()
+        if (folder / "objects.onnx").exists() or (folder / "objects.json").exists():
+            self.regions = RegionModel(folder)
+            replaced.update(self.regions.labels)
+            if "Luống hoa" in replaced:
+                replaced.update(("Hoa", "Hướng dương"))
         self.patterns = []
         self.names = []
-        for path in sorted(root.glob("*/*.png"))[:48]:
+        paths = (
+            p for p in sorted(root.glob("*/*.png")) if p.parent.name not in replaced
+        )
+        for path in list(paths)[:48]:
             with Image.open(path) as image:
                 if not (16 <= image.width <= 600 and 12 <= image.height <= 450):
                     continue
@@ -109,6 +201,8 @@ class Detector:
     def detect(self, rgb):
         small = cv.resize(rgb, SIZE, interpolation=cv.INTER_AREA)
         gray = cv.cvtColor(small, cv.COLOR_RGB2GRAY)
+        if normalized(rgb) is not None:
+            return ()
         width, height = SIZE
 
         def search(pattern):
@@ -146,4 +240,19 @@ class Detector:
             return boxes
 
         groups = self.pool.map(search, self.patterns)
-        return suppress(self.match_names(rgb) + [b for group in groups for b in group])
+        objects = self.regions.detect(rgb) if self.regions and gray.std() >= 3 else []
+        matches = self.match_names(rgb) + [b for group in groups for b in group]
+        if not self.regions:
+            return suppress(matches)
+        hud = suppress([b for b in matches if b.label.startswith("HUD ")])
+        extras = suppress(
+            [b for b in matches if not b.label.startswith("HUD ") and b.score >= 0.84]
+        )
+        important = [b for b in hud if b.label == "HUD Nhặt"]
+        other = []
+        seen = {"HUD Nhặt", "HUD Ba lô", "HUD Nhiệm vụ"}
+        for b in hud:
+            if b.label not in seen:
+                other.append(b)
+                seen.add(b.label)
+        return tuple((important + objects + list(extras) + other)[:10])
