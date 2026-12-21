@@ -6,7 +6,7 @@ from PIL import Image
 
 from config.preferences import ZONE_TYPES, asset
 from safety.localization import Localizer, crop, features, peak, read_gray, transform
-from safety.planet import PlanetLocator, normalized
+from safety.planet import PlanetLocator, normalized, player
 
 
 @dataclass(frozen=True)
@@ -136,10 +136,18 @@ class NoGoZoneBlocker:
             frame = normalized(rgb)
             if frame is None:
                 return Decision("UNKNOWN", "Chưa thấy bản đồ M · khóa lệnh")
-            pos = self.localizer.locate(frame) if self.localizer else None
+            if not self.localizer:
+                return Decision("UNKNOWN", "Chưa lưu bản đồ M làm bản đồ chính")
+            pos = self.localizer.locate(frame)
             if not pos:
+                if not player(frame):
+                    return Decision(
+                        "UNKNOWN",
+                        "Đã thấy bản đồ M. Đưa nhân vật và tên vào giữa bản đồ.",
+                    )
                 return Decision(
-                    "UNKNOWN", "Không khớp địa hình hoặc biểu tượng người chơi"
+                    "UNKNOWN",
+                    "Đã thấy nhân vật. Kiểm tra mức zoom và địa hình trên bản đồ đã lưu.",
                 )
             return self.classify(pos)
         pos = self.localizer.locate(crop(gray, self.roi)) if self.localizer else None

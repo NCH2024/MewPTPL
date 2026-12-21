@@ -1,6 +1,7 @@
 import ctypes
 import os
 import threading
+import time
 from ctypes import wintypes
 
 import mss
@@ -142,6 +143,8 @@ class Hooks:
 class WindowsInput:
     """OS-level SendInput only. No handles to the game's process."""
 
+    cursor_target = None
+
     def __init__(self, target):
         self.target = target
         self.api = ctypes.WinDLL("user32", use_last_error=True)
@@ -174,6 +177,9 @@ class WindowsInput:
         if key in ("mouse_left", "mouse_right"):
             if down:
                 x, y = win.GetCursorPos()
+                if self.cursor_target is not None:
+                    # A map capture separates positioning from mouse-down.
+                    self.check_cursor((x, y))
                 box = rect(self.target)
                 if not (
                     box["left"] <= x < box["left"] + box["width"]
@@ -196,14 +202,38 @@ class WindowsInput:
         event.mi.dx, event.mi.dy, event.mi.flags = dx, dy, 1
         self.send(event)
 
+    def check_cursor(self, pos):
+        x, y = self.cursor_target
+        dx, dy = pos[0] - x, pos[1] - y
+        if not focus(self.target):
+            raise OSError("Game mất tiêu điểm khi đặt chuột.")
+        if max(abs(dx), abs(dy)) > 3:
+            raise OSError(
+                f"Đã nhận bản đồ M. Con trỏ lệch ({dx}, {dy}) px so với điểm kéo. "
+                "Để yên chuột, thử chế độ cửa sổ hoặc ghép từ ảnh đã lưu."
+            )
+        if win.GetAncestor(win.WindowFromPoint(pos), 2) != self.target[0]:
+            raise OSError("Con trỏ bị che hoặc nằm ngoài game.")
+
     def cursor(self, x, y):
-        if (
-            not focus(self.target)
-            or win.GetAncestor(win.WindowFromPoint((x, y)), 2) != self.target[0]
-        ):
+        if not focus(self.target):
+            raise OSError("Cửa sổ game mất tiêu điểm trước khi kéo.")
+        if win.GetAncestor(win.WindowFromPoint((x, y)), 2) != self.target[0]:
             raise OSError("Điểm kéo bị che hoặc nằm ngoài game.")
-        if not self.api.SetCursorPos(x, y) or win.GetCursorPos() != (x, y):
-            raise OSError("Game đang khóa con trỏ. Hãy mở bản đồ M thủ công.")
+        ctypes.set_last_error(0)
+        if not self.api.SetCursorPos(x, y):
+            raise OSError(
+                f"Windows từ chối đặt con trỏ (mã {ctypes.get_last_error()})."
+            )
+        self.cursor_target = (x, y)
+        # Wait briefly for delayed cursor samples without repeating the drag.
+        pos = win.GetCursorPos()
+        for _ in range(3):
+            if max(abs(pos[0] - x), abs(pos[1] - y)) <= 3:
+                break
+            time.sleep(0.006)
+            pos = win.GetCursorPos()
+        self.check_cursor(pos)
 
 
 class MouseInput(ctypes.Structure):

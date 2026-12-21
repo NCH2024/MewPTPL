@@ -315,8 +315,13 @@ def test_panel_scan_then_reload(scanner):
         assert not any(name == "m" for name, _ in scanner.desktop.events)
         source = next(k for k in panel.sources if k.startswith("Quét "))
         assert (panel.sources[source] / "draft.png").exists()
+        first = panel.draft
         await panel.clear(None)
         panel.source.value = source
+        await panel.collect(SimpleNamespace(control=panel.reopen))
+        assert panel.reopen.visible and panel.draft == first
+        assert len(panel.views) == 9
+        await panel.clear(None)
         await panel.collect(SimpleNamespace(control=panel.import_maps))
         assert panel.draft and len(panel.views) == 9
         assert panel.rows == (0, 0, 0, 1, 1, 1, 2, 2, 2)

@@ -145,6 +145,7 @@ class MapScanner:
         self.seen = []
         self.steps = [225, 125]
         self.zoom = None
+        self.step = "opening"
 
     def guard(self, delay=0):
         if delay:
@@ -232,12 +233,15 @@ class MapScanner:
         self.guard()
 
     def drag(self, frame, start, delta):
+        self.step = "position"
         self.prepare_mouse(frame, start)
         late = None
+        self.step = "press"
         self.device.key("mouse_left", True)
         try:
             self.guard(0.05)
             for i in range(1, 19):
+                self.step = f"drag_{i}"
                 t = i / 18
                 ratio = t * t * (3 - 2 * t)
                 self.cursor(start[0] + delta[0] * ratio, start[1] + delta[1] * ratio)
@@ -258,7 +262,7 @@ class MapScanner:
             self.guard(0.1)
         finally:
             self.device.key("mouse_left", False)
-        self.cursor(100, 90)
+        self.step = "settle"
         self.guard(0.22)
         new = self.stable()
         # If terrain already stopped at 3/4 of the drag, the pointer moved
@@ -271,6 +275,7 @@ class MapScanner:
         return new, clamped
 
     def save_tile(self, frame, row):
+        self.step = "save_tile"
         sample = thumbnail(frame)
         if any(cv.absdiff(sample, old).mean() < 2 for old in self.seen):
             raise RuntimeError("Quay lại góc đã chụp. Đã dừng để tránh quét lặp.")
@@ -376,6 +381,7 @@ class MapScanner:
             self.progress("Đang kiểm tra bản đồ M và mức zoom bạn đã chọn…")
             frame = self.stable(opening=True)
             self.zoom = slider(frame)
+            self.progress("Đã nhận bản đồ M. Đang chuẩn bị kéo…")
             self.folder = SCANS / (
                 datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:6]
             )
@@ -396,6 +402,7 @@ class MapScanner:
                     "slider_y": self.zoom,
                     "tiles": self.log,
                     "phase": "sweep",
+                    "step": self.step,
                     "error": error,
                     "zoom_mode": "manual",
                     "size": [self.box["width"], self.box["height"]],

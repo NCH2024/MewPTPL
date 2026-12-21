@@ -3,10 +3,12 @@
 import asyncio
 from copy import deepcopy
 
+import cv2 as cv
 import flet as ft
 import numpy as np
 from PIL import Image
 
+from config.preferences import asset
 from config.settings import ROOT
 from controller.map_scanner import (
     SCANS,
@@ -16,8 +18,33 @@ from controller.map_scanner import (
     scan_rows,
     slider,
 )
-from safety.planet import normalized, scan, stitch
+from safety.atlas import check_cancel
+from safety.map_transfer import transfer
+from safety.planet import normalized, player, scan, stitch
 from ui.components import button, card, choice, note, section
+
+
+def visible_players(shots, cancel):
+    found = set()
+    for i, frame in enumerate(shots):
+        check_cancel(cancel)
+        if player(frame):
+            found.add(i)
+    return found
+
+
+def read_draft(folder):
+    with Image.open(folder / "draft.png") as image:
+        if image.mode != "RGBA" or max(image.size) > 4608 or not image.getbbox():
+            raise ValueError("Bản nháp không hợp lệ. Hãy ghép lại từ ảnh đã lưu.")
+        return image.copy()
+
+
+def write_draft(folder, image):
+    path = folder / "draft.png"
+    tmp = path.with_suffix(".tmp")
+    image.save(tmp, format="PNG")
+    tmp.replace(path)
 
 
 class PlanetPanel:
@@ -25,24 +52,35 @@ class PlanetPanel:
         self.zones, self.app = zones, zones.app
         self.render_image, self.save_image = render_image, save_image
         self.sources = {}
+        self.cached = set()
         self.views = []
         self.rows = ()
         self.draft = None
+        self.pending = None
+        self.active = note()
+        self.notice = note()
         self.partial = False
         self.auto = button("Quét bản đồ tự động", self.collect, ft.Icons.PLAY_ARROW)
         self.stop = button("Hủy quét · F10", self.app.stop, ft.Icons.STOP, False)
         self.source = choice("Lần quét hoặc phiên ghi", [])
+        self.source.on_change = lambda e: self.app.sync()
+        self.reopen = button(
+            "Mở bản nháp đã lưu", self.collect, ft.Icons.FOLDER_OPEN, False
+        )
         self.import_maps = button(
             "Ghép từ ảnh đã lưu", self.collect, ft.Icons.MAP_OUTLINED, False
         )
         self.add_map = button("Thêm góc M vừa chụp", self.collect, ft.Icons.ADD, False)
         self.use_map = button("Dùng bản đồ đã ghép", self.accept, ft.Icons.CHECK)
+        self.confirm = button("Xác nhận lưu bản đồ", self.accept, ft.Icons.CHECK)
         self.discard = ft.TextButton("Bỏ bản nháp", on_click=self.clear)
         self.preview = ft.Container(alignment=ft.alignment.center)
         self.draft_card = card(
             section("Bản đồ nháp", ft.Icons.MAP_OUTLINED, "#83A5FC"),
             self.preview,
+            self.notice,
             self.use_map,
+            self.confirm,
             self.discard,
         )
         self.status = note()
@@ -63,6 +101,9 @@ class PlanetPanel:
             ("Quét " if f.suffix == ".png" else "Ghi ") + f.parent.name: f.parent
             for f in paths
         }
+        self.cached = await asyncio.to_thread(
+            lambda: {p.parent for p in SCANS.glob("*/draft.png")}
+        )
         self.source.options = [
             ft.dropdown.Option(k, " ".join(k.split("_")[:2])) for k in self.sources
         ]
@@ -86,6 +127,7 @@ class PlanetPanel:
             rt.map_progress = text
 
         folder = None
+        cached = e.control is self.reopen
         rows = ()
         partial = False
         rt.map_progress = "Đang tìm các góc bản đồ…"
@@ -124,23 +166,34 @@ class PlanetPanel:
                     shots = await asyncio.to_thread(read_tiles, source, rt.cancel_map)
                     folder = source
                 else:
+                    if cached:
+                        raise ValueError("Hãy chọn một lần quét có bản nháp.")
                     shots = await asyncio.to_thread(
                         scan, [source], rt.cancel_map, progress
                     )
-            rt.map_progress = "Đang ghép địa hình…"
+            rt.map_progress = "Đang mở bản nháp…" if cached else "Đang ghép địa hình…"
             if folder is not None:
                 rows = await asyncio.to_thread(scan_rows, folder, len(shots))
-            atlas = await asyncio.to_thread(
-                stitch, shots, rt.cancel_map, progress, rows=rows
-            )
-            if folder is not None and not rt.cancel_map.is_set():
-                await asyncio.to_thread(atlas.image.save, folder / "draft.png")
+            if cached:
+                draft = await asyncio.to_thread(read_draft, folder)
+                summary = f"Đã mở bản nháp · {len(shots)} ảnh nguồn."
+            else:
+                atlas = await asyncio.to_thread(
+                    stitch, shots, rt.cancel_map, progress, rows=rows
+                )
+                draft = atlas.image
+                summary = f"Nháp · ghép {atlas.accepted}/{atlas.total} góc."
+                if folder is not None and not rt.cancel_map.is_set():
+                    await asyncio.to_thread(write_draft, folder, draft)
+            rt.map_progress = "Đang tìm góc M có nhân vật…"
+            found = await asyncio.to_thread(visible_players, shots, rt.cancel_map)
             src = await asyncio.to_thread(
-                self.render_image, atlas.image, self.app.prefs, [], "preview", None
+                self.render_image, draft, self.app.prefs, [], "preview", None
             )
             if rt.cancel_map.is_set():
                 raise InterruptedError("Đã hủy quét.")
-            self.draft = atlas.image
+            self.pending = None
+            self.draft = draft
             self.preview.content = ft.InteractiveViewer(
                 ft.Image(src_base64=src), max_scale=6
             )
@@ -149,11 +202,16 @@ class PlanetPanel:
             self.views = shots
             self.rows = rows
             self.sample.options = [
-                ft.dropdown.Option(str(i), f"Góc {i + 1}") for i in range(len(shots))
+                ft.dropdown.Option(
+                    str(i), f"Góc {i + 1}" + (" · Có nhân vật" if i in found else "")
+                )
+                for i in sorted(range(len(shots)), key=lambda i: i not in found)
             ]
             self.sample.value = None
-            self.status.value = ("Lần quét bị ngắt. " if partial else "") + (
-                f"Nháp · ghép {atlas.accepted}/{atlas.total} góc. Kiểm tra đường nối trước khi lưu. "
+            self.notice.value = self.status.value = (
+                "Lần quét bị ngắt. " if partial else ""
+            ) + (
+                f"{summary} Kiểm tra đường nối trước khi lưu. "
                 "Màu xám là khu vực chưa quét. Có thể chụp thêm góc M để bù."
             )
         except Exception as exc:  # noqa: BLE001 - include native Win32 and MSS capture errors
@@ -165,7 +223,7 @@ class PlanetPanel:
             rt.map_progress = ""
             self.app.sync()
             if live and not self.app.closed:
-                if scanner.folder is not None:
+                if scanner.folder is not None and scanner.tiles:
                     self.source.value = "Quét " + scanner.folder.name
                 await self.list_sessions()
 
@@ -176,6 +234,9 @@ class PlanetPanel:
         await self.zones.test(e)
 
     async def clear(self, e):
+        if self.app.runtime.busy:
+            return
+        self.pending = None
         self.views = []
         self.rows = ()
         self.partial = False
@@ -185,47 +246,120 @@ class PlanetPanel:
         self.app.sync()
 
     async def accept(self, e):
-        p = deepcopy(self.app.prefs)
-        if self.app.runtime.busy or self.draft is None:
-            return
-        if p.zones or any(m.get("anchor") for m in p.markers):
-            self.status.value = (
-                "Bản đồ hiện có vùng hoặc mốc định vị. Giữ nguyên để tránh lệch tọa độ."
-            )
-            self.app.sync()
-            return
+        rt = self.app.runtime
+        draft = self.draft
+        confirming = getattr(e, "control", None) is self.confirm
+        with rt.lock:
+            if rt.busy or rt.closed or draft is None:
+                return
+            rt.mapping = True
+            rt.cancel_map.clear()
+        original = deepcopy(self.app.prefs)
+        protected = original.zones or any(m.get("anchor") for m in original.markers)
+        rt.map_progress = (
+            "Đang đối chiếu các vùng…"
+            if protected and not confirming
+            else "Đang lưu bản đồ…"
+        )
+        self.notice.value = rt.map_progress
+        self.app.sync()
+
+        def check_current():
+            if rt.cancel_map.is_set() or rt.closed:
+                raise InterruptedError("Đã hủy.")
+            if self.app.prefs != original or draft is not self.draft:
+                raise ValueError("Cấu hình đã đổi. Hãy xem lại bản nháp.")
+
         try:
-            p.reference = await asyncio.to_thread(self.save_image, self.draft)
-            p.layout, p.player, p.map_roi = "planet", "", []
-            p.validate()
+            if confirming:
+                if (
+                    not self.pending
+                    or self.pending[0] != original
+                    or self.pending[1] is not draft
+                ):
+                    raise ValueError("Cấu hình đã đổi. Hãy xem lại bản nháp.")
+                p = self.pending[2]
+            elif protected:
+                p = await asyncio.to_thread(
+                    transfer, original, self.zones.reference, draft
+                )
+                src = await asyncio.to_thread(
+                    self.render_image, draft, p, [], "polygon", None
+                )
+                check_current()
+                self.pending = original, draft, p
+                self.preview.content = ft.InteractiveViewer(
+                    ft.Image(src_base64=src), max_scale=6
+                )
+                self.zones.resize_images()
+                anchors = sum(bool(m.get("anchor")) for m in p.markers)
+                self.status.value = self.notice.value = (
+                    f"Xem trước · {len(p.zones)} vùng, {anchors} mốc định vị. "
+                    "Kiểm tra đường viền trên bản mới. Chỉ xác nhận nếu đúng vị trí."
+                )
+                return
+            else:
+                p = deepcopy(original)
             async with self.app.saving:
+                check_current()
+                p.reference = await asyncio.to_thread(self.save_image, draft)
+                p.layout, p.player, p.map_roi = "planet", "", []
+                p.validate()
+                if not self.app.preview and original.reference:
+                    backup = asset(original.reference).with_suffix(".previous.json")
+                    await asyncio.to_thread(original.save, backup)
+                check_current()
                 if not self.app.preview:
                     await asyncio.to_thread(p.save)
                 self.app.prefs = p
-            self.zones.reference, self.draft = self.draft, None
-            self.preview.content = None
+            self.zones.reference = draft
+            self.draft = self.pending = self.preview.content = None
             self.zones.layout.value = "planet"
             self.zones.tool.value = "rectangle"
             self.zones.result = None
-            self.status.value = (
-                "Đã chọn bản đồ M. Vẽ vùng bên dưới rồi kiểm tra từng góc."
-            )
-            await self.zones.switch(e)
-        except (OSError, ValueError) as exc:
-            self.status.value = str(exc)
+            self.zones.refresh_items()
+            self.status.value = f"Đã lưu bản đồ M · {len(p.zones)} vùng. Chọn góc có nhân vật để kiểm tra hoặc chụp M ở cùng mức zoom."
+        except (OSError, ValueError, cv.error) as exc:
+            self.pending = None
+            self.status.value = self.notice.value = f"Chưa đổi bản đồ chính. {exc}"
+        finally:
+            rt.mapping = False
+            rt.map_progress = ""
             self.app.sync()
+        if self.draft is None:
+            await self.zones.switch(e)
 
     def sync(self):
         rt = self.app.runtime
         busy = rt.busy
+        p = self.app.prefs
+        image = self.zones.reference
+        self.active.value = (
+            f"Đang dùng bản đồ M · {image.width} × {image.height} · {len(p.zones)} vùng"
+            if p.layout == "planet" and image is not None
+            else "Chưa có bản đồ M đang dùng."
+        )
+        if self.pending and not busy and self.pending[0] != p:
+            self.pending = None
+            self.notice.value = "Cấu hình đã đổi. Hãy xem lại vùng trước khi lưu."
         self.auto.disabled = busy or not rt.rec.target or self.app.preview
         self.stop.visible = rt.mapping
         self.source.disabled = busy or self.app.preview
         self.import_maps.disabled = busy or not self.source.value or self.app.preview
+        self.reopen.visible = self.sources.get(self.source.value) in self.cached
+        self.reopen.disabled = busy
         self.add_map.disabled = (
             busy or self.zones.shot is None or bool(self.sample.value)
         )
-        self.use_map.visible = self.preview.visible = self.draft is not None
+        self.preview.visible = self.draft is not None
+        self.use_map.visible = self.draft is not None and self.pending is None
+        self.use_map.text = (
+            "Xem trước vùng trên bản mới"
+            if p.zones or any(m.get("anchor") for m in p.markers)
+            else "Lưu và dùng bản đồ"
+        )
+        self.confirm.visible = self.pending is not None
+        self.confirm.disabled = busy
         self.draft_card.visible = self.draft is not None
         self.discard.visible = self.draft is not None
         self.sample.visible = (
@@ -239,6 +373,7 @@ class PlanetPanel:
     def controls(self):
         return card(
             section("Bản đồ hành tinh · M", ft.Icons.MAP_OUTLINED, "#83A5FC"),
+            self.active,
             note(
                 "Chọn Petit Planet ở tab Ghi. Trong game, mở M và tự zoom tối đa. Bấm quét rồi chuyển về game trong 15 giây. Để yên chuột và giữ nguyên zoom. F10 để dừng."
             ),
@@ -246,6 +381,7 @@ class PlanetPanel:
             self.stop,
             self.status,
             self.source,
+            self.reopen,
             self.import_maps,
             note(
                 "Hoặc chụp từng góc khi M đang mở. Giữ cùng mức zoom và để các ảnh chồng lấn. F10 hủy quét."

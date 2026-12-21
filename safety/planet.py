@@ -38,6 +38,13 @@ def player(frame):
     for x, y, w, h, n in cv.connectedComponentsWithStats(joined)[2][1:]:
         if not (27 <= w <= 85 and 8 <= h <= 14 and n > 190):
             continue
+        # Sand and paving can form bright strokes, but the label is off-white.
+        colors = frame[y : y + h, x : x + w]
+        if (
+            np.count_nonzero((colors.min(axis=2) > 175) & (np.ptp(colors, axis=2) < 55))
+            < 24
+        ):
+            continue
         u, v = int(x + w // 2), int(y + h // 2 + 21)
         if not (165 < u < 810 and 90 < v < 385):
             continue
@@ -98,7 +105,40 @@ def register(src, dst):
 class PlanetLocator:
     def __init__(self, image):
         self.mask = np.asarray(image.getchannel("A"))
-        self.ref = features(np.asarray(image.convert("RGB")), self.mask)
+        rgb = np.asarray(image.convert("RGB"))
+        self.ref = features(rgb, self.mask)
+        self.gray = cv.resize(cv.cvtColor(rgb, cv.COLOR_RGB2GRAY), None, fx=0.5, fy=0.5)
+
+    def _terrain_offset(self, frame):
+        """Low-feature coastlines at the saved zoom. Avoid curved outer edges."""
+        patch = cv.resize(
+            cv.cvtColor(frame[100:360, 280:680], cv.COLOR_RGB2GRAY), (200, 130)
+        )
+        h, w = patch.shape
+        if self.gray.shape[0] < h or self.gray.shape[1] < w or patch.std() < 12:
+            return None
+        scores = cv.matchTemplate(self.gray, patch, cv.TM_CCOEFF_NORMED)
+        _, best, _, (x, y) = cv.minMaxLoc(scores)
+        scores[max(0, y - 18) : y + 19, max(0, x - 18) : x + 19] = 0
+        if best < 0.92 or best - scores.max() < 0.05:
+            return None
+        if not self.mask[2 * y : 2 * (y + h), 2 * x : 2 * (x + w)].all():
+            return None
+
+        # Require independent detail on both sides, not just a similar horizon.
+        def detail(img):
+            return img.astype(np.float32) - cv.GaussianBlur(img, (19, 19), 4)
+
+        a = detail(patch)
+        b = detail(self.gray[y : y + h, x : x + w])
+        for left in (0, w // 2):
+            s = slice(left, left + w // 2)
+            if (
+                min(a[:, s].std(), b[:, s].std()) < 2
+                or cv.matchTemplate(a[:, s], b[:, s], cv.TM_CCOEFF_NORMED)[0, 0] < 0.6
+            ):
+                return None
+        return 2 * x - 280, 2 * y - 100
 
     def locate(self, frame):
         point = player(frame)
@@ -106,8 +146,12 @@ class PlanetLocator:
             return None
         matrix = register(features(frame, terrain_mask(point)), self.ref)
         if matrix is None:
-            return None
-        x, y = matrix @ [*point, 1]
+            offset = self._terrain_offset(frame)
+            if offset is None:
+                return None
+            x, y = point[0] + offset[0], point[1] + offset[1]
+        else:
+            x, y = matrix @ [*point, 1]
         h, w = self.mask.shape
         if not (0 <= x < w and 0 <= y < h and self.mask[int(y), int(x)]):
             return None
