@@ -12,6 +12,14 @@ from config.preferences import DATA
 
 TEMPLATES = DATA / "overlay"
 SIZE = (320, 180)
+# Round tool badges share a bright rim. Furniture can resemble a tree base.
+STRICT = {
+    "HUD Tay không": 0.95,
+    "Ghế": 0.92,
+    "Bàn": 0.92,
+    "Tủ sách": 0.92,
+    "Cây hoa": 0.89,
+}
 
 
 @dataclass(frozen=True)
@@ -43,6 +51,7 @@ class Detector:
 
     def __init__(self, root: Path = TEMPLATES):
         self.patterns = []
+        self.names = []
         for path in sorted(root.glob("*/*.png"))[:48]:
             with Image.open(path) as image:
                 if not (16 <= image.width <= 600 and 12 <= image.height <= 450):
@@ -50,6 +59,11 @@ class Detector:
                 rgb = np.asarray(image.convert("RGB"))
             label = path.parent.name
             hud = label.startswith("HUD ")
+            if label == "HUD Tên" and rgb.shape[0] <= 32:
+                mask = self.letters(rgb)
+                if mask.std() > 20:
+                    self.names.append(mask)
+                continue
             for scale in (1 / 3,) if hud else (1 / 3, 0.26):
                 patch = cv.resize(
                     rgb, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA
@@ -62,6 +76,35 @@ class Detector:
 
     def close(self):
         self.pool.shutdown()
+
+    @staticmethod
+    def letters(rgb):
+        # Preserve thin pale-yellow strokes when lighting changes behind them.
+        return cv.inRange(rgb, (207, 189, 95), (255, 255, 212))
+
+    def match_names(self, rgb):
+        if not self.names:
+            return []
+        frame = cv.resize(rgb, (960, 540), interpolation=cv.INTER_AREA)
+        mask = self.letters(frame[54:444, 192:768])
+        found = []
+        for template in self.names:
+            h, w = template.shape
+            if w > mask.shape[1]:
+                continue
+            scores = cv.matchTemplate(mask, template, cv.TM_CCOEFF_NORMED)
+            _, score, _, (x, y) = cv.minMaxLoc(scores)
+            if score >= 0.68:
+                x += 192
+                y += 54
+                found.append(
+                    Box(
+                        "HUD Tên",
+                        (x / 960, y / 540, (x + w) / 960, (y + h) / 540),
+                        score,
+                    )
+                )
+        return found
 
     def detect(self, rgb):
         small = cv.resize(rgb, SIZE, interpolation=cv.INTER_AREA)
@@ -82,6 +125,7 @@ class Detector:
                 if hud or label in {"Mảnh gỗ", "Khúc gỗ", "Bóng cá"}
                 else (0.82 if tw * th < 160 else 0.76)
             )
+            cutoff = STRICT.get(label, cutoff)
             for _ in range(4):
                 _, score, _, (x, y) = cv.minMaxLoc(scores)
                 if score < cutoff:
@@ -101,6 +145,5 @@ class Detector:
                 boxes.append(Box(label, bounds, score))
             return boxes
 
-        return suppress(
-            [b for group in self.pool.map(search, self.patterns) for b in group]
-        )
+        groups = self.pool.map(search, self.patterns)
+        return suppress(self.match_names(rgb) + [b for group in groups for b in group])

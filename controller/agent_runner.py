@@ -224,7 +224,7 @@ class AgentRunner:
                 if detector:
                     objects = " · ".join(f"{b.label} {b.score:.2f}" for b in boxes) or (
                         "Chưa khớp đối tượng"
-                        if detector.patterns
+                        if detector.patterns or detector.names
                         else "Chưa có mẫu trong data/overlay"
                     )
             self.status = Status(

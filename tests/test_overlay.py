@@ -40,6 +40,24 @@ def test_visual_matches_follow_object_and_release_blank(tmp_path):
         detector.close()
 
 
+def test_name_matches_over_a_different_background(tmp_path):
+    folder = tmp_path / "HUD Tên"
+    folder.mkdir()
+    sample = np.zeros((15, 30, 3), np.uint8)
+    sample[2:11, 3:26:5] = [255, 245, 173]
+    sample[3:5, 10:27] = [255, 245, 173]
+    Image.fromarray(sample).save(folder / "tag.png")
+    detector = Detector(tmp_path)
+    try:
+        screen = np.full((540, 960, 3), [35, 80, 115], dtype=np.uint8)
+        assert not detector.detect(screen)
+        screen[190:205, 465:495][sample[:, :, 0] > 0] = [246, 220, 161]
+        boxes = detector.detect(screen)
+        assert rectangles(boxes, (960, 540)) == [(465, 190, 495, 205)]
+    finally:
+        detector.close()
+
+
 def test_popup_avoids_mouse_and_does_not_cover_object():
     size = (1280, 720)
     layout = Placement()
