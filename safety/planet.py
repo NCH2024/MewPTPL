@@ -114,7 +114,7 @@ class PlanetLocator:
         return float(x), float(y)
 
 
-def stitch(shots, cancel=None, progress=None):
+def stitch(shots, cancel=None, progress=None, *, rows=()):
     """Build a draft in memory. Never modify the user's reference image."""
     if not len(shots):
         raise ValueError(
@@ -129,7 +129,7 @@ def stitch(shots, cancel=None, progress=None):
     if len(shots) == 1:
         image = Image.fromarray(np.dstack([shots[0], terrain_mask(None)]))
         return Atlas(image.crop(image.getbbox()), 1, 1)
-    return compose(shots, masks, cancel, progress)
+    return compose(shots, masks, cancel, progress, rows)
 
 
 def scan(folders, cancel, progress):

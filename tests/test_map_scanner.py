@@ -10,7 +10,13 @@ import cv2 as cv
 import numpy as np
 import pytest
 
-from controller.map_scanner import MapScanner, interrupted, read_tiles, slider
+from controller.map_scanner import (
+    MapScanner,
+    interrupted,
+    read_tiles,
+    scan_rows,
+    slider,
+)
 from safety.planet import normalized, stitch
 from tests.test_phase1 import Desktop
 from ui.app import build
@@ -134,6 +140,9 @@ def test_manual_zoom_and_snake(scanner):
     shots = scanner.run()
     assert not game.held and game.zoom == 201
     assert (game.x, game.y) == (460, 190)
+    # Two moves to reach the origin, eight between tiles. Only the four
+    # unknown boundaries need one probe each when motion is reported on release.
+    assert game.events.count(("mouse_left", True)) == 14
     saved = read_tiles(scanner.folder, scanner.cancel)
     assert all(slider(frame) == 201 for frame in saved)
     assert not (scanner.folder / "overview.png").exists()
@@ -146,9 +155,54 @@ def test_manual_zoom_and_snake(scanner):
     assert len(saved) == len(shots) == 9
     assert [item["row"] for item in info["tiles"]] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
     assert np.array_equal(saved[3][100:200, 400:550], game.world[225:325, 860:1010])
-    atlas = stitch(saved)
+    rows = scan_rows(scanner.folder, len(saved))
+    atlas = stitch(saved, rows=rows)
     assert atlas.accepted == 9
     np.testing.assert_allclose(atlas.image.size, (1105, 565), atol=2)
+
+
+def test_clamped_drag_skips_edge_probe(scanner, monkeypatch):
+    game = scanner.desktop
+    game.x, game.y = 110, 50
+
+    # Render continuously during a drag, with a short final step on each axis.
+    def cursor(x, y):
+        game.pos = x + 1040, y - 25
+        if game.held:
+            sx, sy = game.start
+            game.x = max(0, min(308, game.x - (game.pos[0] - sx)))
+            game.y = max(0, min(190, game.y - (game.pos[1] - sy)))
+            game.start = game.pos
+
+    monkeypatch.setattr(game, "cursor", cursor)
+    shots = scanner.run()
+    assert len(shots) == 9
+    assert game.events.count(("mouse_left", True)) == 10
+    assert (game.x, game.y) == (308, 190)
+    assert not game.held
+
+
+def test_sweep_handles_missing_features_and_validates_manifest(
+    scanner, tmp_path, monkeypatch
+):
+    assert scan_rows(tmp_path, 2) == ()
+    (tmp_path / "scan.json").write_text(
+        json.dumps({"tiles": [{"file": "tile_001.png", "row": 0}]})
+    )
+    with pytest.raises(ValueError):
+        scan_rows(tmp_path, 1)
+    with pytest.raises(ValueError):
+        scan_rows(tmp_path, 2)
+    game = scanner.desktop
+    shots = []
+    for game.x, game.y in [(0, 0), (224, 0), (224, 124), (0, 124)]:
+        shots.append(game.grab(None, None))
+    # Recover the upper right even without any SIFT matches using image overlap.
+    monkeypatch.setattr("safety.atlas.describe", lambda *args: None)
+    atlas = stitch(shots, rows=(0, 0, 1, 1))
+    assert atlas.accepted == 4
+    assert atlas.image.size == (645 + 224, 375 + 124)
+    assert atlas.image.getpixel((800, 40))[:3] == tuple(game.world[95, 965])
 
 
 def test_gameplay_never_sends_m_or_clicks(scanner):
@@ -265,6 +319,7 @@ def test_panel_scan_then_reload(scanner):
         panel.source.value = source
         await panel.collect(SimpleNamespace(control=panel.import_maps))
         assert panel.draft and len(panel.views) == 9
+        assert panel.rows == (0, 0, 0, 1, 1, 1, 2, 2, 2)
         await app.shutdown(None)
 
     asyncio.run(scenario())

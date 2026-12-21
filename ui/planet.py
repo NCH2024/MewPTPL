@@ -8,7 +8,14 @@ import numpy as np
 from PIL import Image
 
 from config.settings import ROOT
-from controller.map_scanner import SCANS, MapScanner, interrupted, read_tiles, slider
+from controller.map_scanner import (
+    SCANS,
+    MapScanner,
+    interrupted,
+    read_tiles,
+    scan_rows,
+    slider,
+)
 from safety.planet import normalized, scan, stitch
 from ui.components import button, card, choice, note, section
 
@@ -19,6 +26,7 @@ class PlanetPanel:
         self.render_image, self.save_image = render_image, save_image
         self.sources = {}
         self.views = []
+        self.rows = ()
         self.draft = None
         self.partial = False
         self.auto = button("Quét bản đồ tự động", self.collect, ft.Icons.PLAY_ARROW)
@@ -78,6 +86,7 @@ class PlanetPanel:
             rt.map_progress = text
 
         folder = None
+        rows = ()
         partial = False
         rt.map_progress = "Đang tìm các góc bản đồ…"
         self.app.sync()
@@ -104,6 +113,7 @@ class PlanetPanel:
                             "Góc mới khác mức zoom. Chỉnh lại zoom trước khi chụp."
                         )
                 partial = self.partial
+                rows = self.rows
                 shots = [*self.views, frame]
             else:
                 source = self.sources.get(self.source.value)
@@ -118,7 +128,11 @@ class PlanetPanel:
                         scan, [source], rt.cancel_map, progress
                     )
             rt.map_progress = "Đang ghép địa hình…"
-            atlas = await asyncio.to_thread(stitch, shots, rt.cancel_map, progress)
+            if folder is not None:
+                rows = await asyncio.to_thread(scan_rows, folder, len(shots))
+            atlas = await asyncio.to_thread(
+                stitch, shots, rt.cancel_map, progress, rows=rows
+            )
             if folder is not None and not rt.cancel_map.is_set():
                 await asyncio.to_thread(atlas.image.save, folder / "draft.png")
             src = await asyncio.to_thread(
@@ -133,6 +147,7 @@ class PlanetPanel:
             self.zones.resize_images()
             self.partial = partial
             self.views = shots
+            self.rows = rows
             self.sample.options = [
                 ft.dropdown.Option(str(i), f"Góc {i + 1}") for i in range(len(shots))
             ]
@@ -162,6 +177,7 @@ class PlanetPanel:
 
     async def clear(self, e):
         self.views = []
+        self.rows = ()
         self.partial = False
         self.draft = self.preview.content = None
         self.status.value = ""

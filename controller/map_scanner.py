@@ -78,6 +78,38 @@ def movement(before, after, axis, sign):
     return int(np.argmax(smooth))
 
 
+def same_edge(previous, current):
+    """Compare this row's end with the start of the row just above it."""
+    patch = cv.cvtColor(previous[255:355, 320:640], cv.COLOR_RGB2GRAY)
+    if patch.std() < 8:
+        return False
+    area = cv.cvtColor(current[55:355, 240:720], cv.COLOR_RGB2GRAY)
+    scores = cv.matchTemplate(area, patch, cv.TM_CCOEFF_NORMED)
+    _, quality, _, (x, y) = cv.minMaxLoc(scores)
+    return quality >= 0.72 and abs(x - 80) <= 6 and y < 197
+
+
+def scan_rows(folder, count):
+    """Use a sweep only when its manifest corresponds to the loaded PNGs."""
+    path = folder / "scan.json"
+    if not path.exists():
+        return ()
+    info = json.loads(path.read_text(encoding="utf-8"))
+    tiles = info.get("tiles") if isinstance(info, dict) else None
+    if not isinstance(tiles, list) or len(tiles) != count:
+        raise ValueError("Danh sách ảnh trong scan.json không khớp với lần quét.")
+    rows = []
+    for i, item in enumerate(tiles):
+        if not isinstance(item, dict) or item.get("file") != f"tile_{i:03d}.png":
+            raise ValueError("Sai thứ tự hoặc thiếu ảnh trong lần quét.")
+        row = item.get("row")
+        allowed = (rows[-1], rows[-1] + 1) if rows else (0,)
+        if type(row) is not int or row not in allowed:
+            raise ValueError("Sai thứ tự hàng trong scan.json.")
+        rows.append(row)
+    return tuple(rows)
+
+
 def interrupted(folder):
     try:
         info = json.loads((folder / "scan.json").read_text(encoding="utf-8"))
@@ -201,6 +233,7 @@ class MapScanner:
 
     def drag(self, frame, start, delta):
         self.prepare_mouse(frame, start)
+        late = None
         self.device.key("mouse_left", True)
         try:
             self.guard(0.05)
@@ -220,12 +253,22 @@ class MapScanner:
                         )
                     if self.zoom is not None and abs(thumb - self.zoom) > 3:
                         raise RuntimeError("Zoom đã thay đổi khi quét.")
+                    if i == 12:
+                        late = thumbnail(current)
             self.guard(0.1)
         finally:
             self.device.key("mouse_left", False)
         self.cursor(100, 90)
         self.guard(0.22)
-        return self.stable()
+        new = self.stable()
+        # If terrain already stopped at 3/4 of the drag, the pointer moved
+        # through the remaining distance without the map following it.
+        clamped = (
+            late is not None
+            and cv.absdiff(thumbnail(frame), late).mean() > 6
+            and cv.absdiff(late, thumbnail(new)).mean() < 1.5
+        )
+        return new, clamped
 
     def save_tile(self, frame, row):
         sample = thumbnail(frame)
@@ -244,55 +287,69 @@ class MapScanner:
         self.progress(f"Hàng {row + 1} · đã lưu {len(self.tiles)} góc · F10 dừng")
 
     def advance(self, frame, axis, sign):
-        # Confirm a boundary twice. Use measured displacement to adjust the next
-        # step, keeping approximately half of the useful terrain in common.
+        # Confirm a stationary frame by observing again, never by dragging twice.
         target = (245, 135)[axis]
-        for _ in range(2):
-            step = self.steps[axis] * sign
-            delta = (step, 0) if axis == 0 else (0, step)
-            start = (480 - delta[0] // 2, 220 - delta[1] // 2)
-            new = self.drag(frame, start, delta)
+        step = self.steps[axis] * sign
+        delta = (step, 0) if axis == 0 else (0, step)
+        start = (480 - delta[0] // 2, 220 - delta[1] // 2)
+        new, clamped = self.drag(frame, start, delta)
+        distance = movement(frame, new, axis, sign)
+        if distance == 0:
+            new = self.stable()
             distance = movement(frame, new, axis, sign)
-            if distance is None:
-                raise RuntimeError(
-                    "Không xác nhận được hướng kéo. Thử giảm zoom hoặc bổ sung góc thủ công."
-                )
-            if distance > target * 1.45:
-                raise RuntimeError("Bản đồ trượt quá xa. Giảm zoom và thử lại.")
-            if distance:
-                if distance > target * 0.7:
-                    self.steps[axis] = int(
-                        np.clip(abs(step) * target / distance, 60, (340, 200)[axis])
-                    )
-                return new, True
-            frame = new
-        return frame, False
+        if distance is None:
+            raise RuntimeError(
+                "Không xác nhận được hướng kéo. Thử giảm zoom hoặc bổ sung góc thủ công."
+            )
+        if distance > target * 1.45:
+            raise RuntimeError("Bản đồ trượt quá xa. Giảm zoom và thử lại.")
+        if not clamped and distance > target * 0.7:
+            self.steps[axis] = int(
+                np.clip(abs(step) * target / distance, 60, (340, 200)[axis])
+            )
+        return new, distance > 0, clamped
 
     def sweep(self, frame):
         for axis in (0, 1):
             self.progress("Đang tìm mép trái…" if not axis else "Đang tìm mép trên…")
             for _ in range(20):
-                frame, moved = self.advance(frame, axis, 1)
-                if not moved:
+                frame, moved, clamped = self.advance(frame, axis, 1)
+                if not moved or clamped:
                     break
             else:
                 raise RuntimeError("Chưa tìm được mép bản đồ sau 20 lần kéo.")
         direction = -1
         row = 0
-        self.save_tile(frame, row)
+        row_start = 0
+        last_start = None
+        bottom = False
         while True:
-            frame, moved = self.advance(frame, 0, direction)
-            if not moved:
-                frame, moved = self.advance(frame, 1, -1)
-                if not moved:
-                    if len(self.tiles) == 1:
-                        raise RuntimeError(
-                            "Không thấy bản đồ dịch chuyển. Kiểm tra thao tác kéo chuột trái."
-                        )
-                    return
-                row += 1
-                direction *= -1
             self.save_tile(frame, row)
+            while True:
+                if (
+                    last_start is not None
+                    and len(self.tiles) - row_start >= max(2, row_start - last_start)
+                    and same_edge(self.tiles[last_start], frame)
+                ):
+                    break
+                frame, moved, clamped = self.advance(frame, 0, direction)
+                if not moved:
+                    break
+                self.save_tile(frame, row)
+                if clamped:
+                    break
+            if bottom:
+                break
+            frame, moved, bottom = self.advance(frame, 1, -1)
+            if not moved:
+                break
+            row += 1
+            last_start, row_start = row_start, len(self.tiles)
+            direction *= -1
+        if len(self.tiles) == 1:
+            raise RuntimeError(
+                "Không thấy bản đồ dịch chuyển. Kiểm tra thao tác kéo chuột trái."
+            )
 
     def run(self):
         title = self.desktop.windows().get(self.target, "")

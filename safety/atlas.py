@@ -173,13 +173,60 @@ def candidate(x, y, coeff, a, b):
     return result
 
 
-def positions(matches, coeff, small, cancel):
+def sweep_neighbors(rows):
+    # Coordinates only guide the candidate search. Never assume a constant
+    # physical step: the last drag can be much shorter than a full step.
+    groups = {}
+    for i, row in enumerate(rows):
+        groups.setdefault(row, []).append(i)
+    return {
+        i: column
+        for row, indices in groups.items()
+        for column, i in enumerate(indices[::-1] if row % 2 else indices)
+    }
+
+
+def axis_match(a, b, axis, sign, cancel):
+    """Recover adjacent low-feature coastline tiles using actual overlap."""
+    best = None
+    peak = 0.55
+    for pixels in range(4, (360, 204)[axis] + 1, 4):
+        check_cancel(cancel)
+        delta = np.zeros(2)
+        delta[axis] = sign * pixels
+        score = overlap_score(a[1], b[1], delta)
+        if score > peak and overlap_score(a[0], b[0], delta) >= 0.5:
+            peak = score
+            best = delta, score * 3
+    return best
+
+
+def positions(matches, coeff, small, cancel, rows=()):
     edges = {}
     for (i, j), (x, y) in matches.items():
         check_cancel(cancel)
         edge = candidate(x, y, coeff, small[i], small[j])
         if edge is not None:
+            if i < len(rows):
+                (dx, dy), _ = edge
+                if rows[i] == rows[j]:
+                    if abs(dy) > 6 or dx * (-1 if rows[i] % 2 else 1) <= 0:
+                        continue
+                elif (
+                    dy <= 0
+                    or dy > 210 * (rows[i] - rows[j])
+                    or (i == j + 1 and abs(dx) > 6)
+                ):
+                    continue
             edges[i, j] = edge
+    for i in range(1, len(rows)):
+        if (i, i - 1) in edges:
+            continue
+        vertical = rows[i] != rows[i - 1]
+        sign = 1 if vertical or rows[i] % 2 == 0 else -1
+        recovered = axis_match(small[i], small[i - 1], int(vertical), sign, cancel)
+        if recovered is not None:
+            edges[i, i - 1] = recovered
     if not edges:
         raise ValueError("Không ghép được. Cần ảnh cùng zoom có nhiều địa hình chung.")
     _, errors = solve(edges)
@@ -195,9 +242,10 @@ def positions(matches, coeff, small, cancel):
     return solve({p: v for p, v in keep.items() if p[0] in best})[0]
 
 
-def compose(shots, masks, cancel, progress):
+def compose(shots, masks, cancel, progress, rows=()):
     descriptors = []
     matches = {}
+    columns = sweep_neighbors(rows)
     for i, (shot, mask) in enumerate(zip(shots, masks)):
         check_cancel(cancel)
         if progress:
@@ -205,6 +253,11 @@ def compose(shots, masks, cancel, progress):
         desc = describe(shot, mask)
         for j, other in enumerate(descriptors):
             check_cancel(cancel)
+            if i < len(rows) and (
+                rows[i] - rows[j] > 2
+                or (abs(columns[i] - columns[j]) > 1 and i != j + 1)
+            ):
+                continue
             pair = match(desc, other)
             if pair is not None:
                 matches[i, j] = pair
@@ -229,7 +282,7 @@ def compose(shots, masks, cancel, progress):
         rgb = color[:, :, :3].astype(np.float32)
         detail = rgb - cv.GaussianBlur(rgb, (11, 11), 2)
         small.append((color, np.dstack([detail, color[:, :, 3]])))
-    poses = positions(matches, coeff, small, cancel)
+    poses = positions(matches, coeff, small, cancel, rows)
     low = np.min(list(poses.values()), axis=0)
     offsets = {i: np.rint(p - low).astype(int) for i, p in poses.items()}
     height, width = coords.shape[:2]
