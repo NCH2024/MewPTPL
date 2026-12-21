@@ -50,9 +50,10 @@ class Home:
         status = rt.agent.status
         busy = rt.agent.active
         planet = self.app.prefs.layout == "planet"
-        if planet:
+        pilot = self.app.model.pilot
+        if planet or pilot:
             self.mode.value = DRY
-        self.mode.disabled = rt.busy or planet
+        self.mode.disabled = rt.busy or planet or pilot
         self.start.disabled = rt.busy and not busy
         self.start.text = (
             "Dừng bot"
@@ -86,7 +87,11 @@ class Home:
             SEMI: "Bạn điều hướng. Bot chỉ tương tác và đổi công cụ.",
             MODES[2]: "Bot điều hướng và tương tác. Kiểm tra Dry-Run trước khi bật.",
         }[self.mode.value]
-        if planet:
+        if pilot:
+            self.note.value = (
+                "Mô hình thử nghiệm · Chỉ xem dự đoán. Không gửi phím hoặc chuột."
+            )
+        elif planet:
             self.note.value = (
                 "Bản đồ M · chỉ Dry-Run. Không gửi lệnh khi chưa định vị liên tục."
             )

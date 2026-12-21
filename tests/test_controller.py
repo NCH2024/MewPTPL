@@ -71,12 +71,31 @@ def test_dry_run_no_backend(monkeypatch):
     rt.close()
 
 
+@pytest.mark.parametrize("mode", [SEMI, FULL])
+def test_pilot_cannot_create_input_backend(monkeypatch, mode):
+    rt = Runtime(Desktop())
+    rt.desktop.WindowsInput = Mock()
+    rt.rec.configure((1, 2), 8)
+    monkeypatch.setattr(
+        "controller.agent_runner.Inference", lambda *args: Mock(pilot=True)
+    )
+    monkeypatch.setattr("controller.agent_runner.SafetyManager", lambda prefs: Mock())
+    prefs = Preferences(
+        reference="ref.png", map_roi=[0, 0, 0.5, 0.5], player="p.png", zones=[{}]
+    )
+    rt.start("model", mode, prefs, False)
+    rt.agent.thread.join(2)
+    assert "Dry-Run" in rt.agent.status.message
+    rt.desktop.WindowsInput.assert_not_called()
+    rt.close()
+
+
 def test_second_check_vetoes_ai(monkeypatch):
     rt = Runtime(Desktop())
     mock_input = Mock()
     rt.desktop.WindowsInput = lambda target: mock_input
     rt.rec.configure((1, 2), 8)
-    net = Mock(fps=10, provider="CPU", icon="")
+    net = Mock(fps=10, provider="CPU", icon="", pilot=False)
     net.predict.return_value = GO
     safety = Mock()
     safety.check.return_value = SAFE

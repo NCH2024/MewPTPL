@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,6 +9,26 @@ from config.preferences import Preferences
 from tests.test_phase1 import Desktop
 from tests.test_safety import texture
 from ui.app import build
+
+
+def test_pilot_displays_replay_and_locks_mode(tmp_path):
+    async def scenario():
+        app = await build(Mock(window=SimpleNamespace()), Desktop(), preview=True)
+        model = app.model
+        model.paths = {"trial": tmp_path}
+        model.models.value = "trial"
+        meta = {"kind": "mobile", "metrics": [{"val": 0.1, "f1": 0.73, "mae": 2.0}]}
+        file = tmp_path / "metadata.json"
+        file.write_text(json.dumps({**meta, "pilot": True, "self_f1": 0.356}))
+        await model.summary()
+        assert "0.356" in model.info.value and "0.730" in model.info.value
+        assert app.home.mode.value == "Dry-Run" and app.home.mode.disabled
+        file.write_text(json.dumps(meta))
+        await model.summary()
+        assert not app.home.mode.disabled and "Camera" in model.info.value
+        await app.shutdown(None)
+
+    asyncio.run(scenario())
 
 
 def test_resize_editor_and_draft_preserves_normalized_points():

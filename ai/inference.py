@@ -48,6 +48,7 @@ class Inference:
             or meta.get("scale") != SCALE
         ):
             raise ValueError("Model không tương thích")
+        self.pilot = bool(meta.get("pilot", False))
         self.enabled = np.asarray(meta["enabled"], dtype=bool)
         if self.enabled.shape != (N,):
             raise ValueError("Số nhãn sai")

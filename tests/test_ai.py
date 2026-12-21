@@ -5,7 +5,7 @@ import pytest
 from PIL import Image
 
 from ai.audit import audit
-from ai.dataset import COLUMNS, LENGTH, has_labels, read_session, split
+from ai.dataset import COLUMNS, LENGTH, has_labels, is_holdout, read_session, split
 from ai.inference import Action, Inference
 from ai.trainer import train
 from tests.test_planet import screen
@@ -59,6 +59,17 @@ def test_labels_and_split(tmp_path):
         read_session(root)
     with pytest.raises(ValueError):
         split([])
+
+
+def test_holdout_never_enters_training_or_validation(tmp_path):
+    train = dataset(tmp_path / "train")
+    test = dataset(tmp_path / "test")
+    (tmp_path / "holdout").mkdir()
+    (tmp_path / "holdout" / "test.txt").touch()
+    assert is_holdout(test) and not is_holdout(train)
+    for folders in ([test], [train, test], [test, train]):
+        with pytest.raises(ValueError, match="kiểm thử"):
+            split(folders)
 
 
 def test_image_only_sessions_are_skipped(tmp_path):

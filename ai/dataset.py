@@ -20,6 +20,12 @@ MEAN = np.float32([0.485, 0.456, 0.406])
 STD = np.float32([0.229, 0.224, 0.225])
 
 
+def is_holdout(folder):
+    """A local marker keeps a test session out of both training and validation."""
+    folder = Path(folder).resolve()
+    return (folder.parent / "holdout" / (folder.name + ".txt")).is_file()
+
+
 def has_labels(folder):
     """Skip image-only sessions without touching them or opening every JPEG."""
     try:
@@ -142,7 +148,11 @@ class Sequences:
 
 
 def split(folders):
-    sessions = [read_session(Path(f)) for f in dict.fromkeys(folders)]
+    folders = list(dict.fromkeys(folders))
+    for folder in folders:
+        if is_holdout(folder):
+            raise ValueError(f"Phiên {Path(folder).name} được giữ riêng để kiểm thử.")
+    sessions = [read_session(Path(f)) for f in folders]
     if not sessions:
         raise ValueError("Hãy ghi ít nhất một phiên bằng F9")
     if len(sessions) == 1:

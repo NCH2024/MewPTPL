@@ -4,7 +4,7 @@ import time
 
 import flet as ft
 
-from ai.dataset import has_labels
+from ai.dataset import has_labels, is_holdout
 from config.preferences import ALLOWED, MODELS
 from config.settings import ROOT
 from ui.components import button, card, choice, label, note, section
@@ -16,6 +16,7 @@ class Model:
         self.models = choice("Mô hình ONNX", [])
         self.models.on_change = self.summary
         self.info = note()
+        self.pilot = False
         self.sessions = choice("Bộ dữ liệu", [])
         self.kind = choice(
             "Backbone",
@@ -82,14 +83,26 @@ class Model:
         return self.paths.get(self.models.value)
 
     async def summary(self, e=None):
-        if self.selected():
+        selected = self.selected()
+        self.pilot = False
+        if selected:
             try:
                 raw = await asyncio.to_thread(
-                    (self.selected() / "metadata.json").read_text, encoding="utf8"
+                    (selected / "metadata.json").read_text, encoding="utf8"
                 )
+                if self.selected() != selected:
+                    return
                 meta = json.loads(raw)
+                self.pilot = bool(meta.get("pilot", False))
                 best = min(meta["metrics"], key=lambda row: row["val"])
-                self.info.value = f"{meta['kind']}  •  F1 {best['f1']:.2f}  •  Camera {best['mae']:.1f}px"
+                if self.pilot:
+                    self.info.value = (
+                        f"{meta['kind']} · Thử nghiệm · Chỉ Dry-Run\n"
+                        f"F1 khi tự dự đoán liên tiếp · {meta['self_f1']:.3f}\n"
+                        f"F1 khi biết thao tác trước · {best['f1']:.3f}"
+                    )
+                else:
+                    self.info.value = f"{meta['kind']}  •  F1 {best['f1']:.2f}  •  Camera {best['mae']:.1f}px"
             except (OSError, ValueError, KeyError, TypeError):
                 self.info.value = "Metadata không hợp lệ"
         else:
@@ -108,14 +121,32 @@ class Model:
                 }
 
             if self.app.preview:
-                return {}, {}, 0
+                return {}, {}, 0, 0
             sessions = folders(ROOT, "actions.jsonl")
-            valid = {k: v for k, v in sessions.items() if has_labels(v)}
-            return valid, folders(MODELS, "metadata.json"), len(sessions) - len(valid)
+            available = {k: v for k, v in sessions.items() if not is_holdout(v)}
+            valid = {k: v for k, v in available.items() if has_labels(v)}
+            return (
+                valid,
+                folders(MODELS, "metadata.json"),
+                len(available) - len(valid),
+                len(sessions) - len(available),
+            )
 
-        self.folders, self.paths, skipped = await asyncio.to_thread(scan_files)
-        self.skipped.visible = bool(skipped)
-        self.skipped.value = f"Bỏ qua {skipped} phiên thiếu nhãn hoặc lỗi log. Ảnh vẫn có thể dùng để quét bản đồ M."
+        self.folders, self.paths, skipped, reserved = await asyncio.to_thread(
+            scan_files
+        )
+        self.skipped.visible = bool(skipped or reserved)
+        self.skipped.value = " ".join(
+            filter(
+                None,
+                [
+                    f"Giữ riêng {reserved} phiên kiểm thử." if reserved else "",
+                    f"Bỏ qua {skipped} phiên thiếu nhãn hoặc lỗi log. Ảnh vẫn có thể dùng để quét bản đồ M."
+                    if skipped
+                    else "",
+                ],
+            )
+        )
         self.sessions.options = [
             ft.dropdown.Option("*", "Tất cả phiên có thao tác")
         ] + [ft.dropdown.Option(k) for k in self.folders]

@@ -69,6 +69,9 @@ Khi phóng to cửa sổ MewPTPL, các tab tự chuyển sang hai cột. Trong *
 
 ### 3. Huấn luyện
 
+- Muốn giữ riêng một phiên kiểm thử, tạo tệp `datasets/holdout/<tên thư mục phiên>.txt`. Tệp có thể ghi lý do giữ riêng. Tab Model sẽ bỏ qua phiên này kể cả khi chọn tất cả. Bộ chia dữ liệu cũng từ chối nếu nhận trực tiếp đường dẫn tới phiên đó. Xóa tệp đánh dấu khi kết thúc đợt kiểm thử và muốn đưa phiên vào tập học.
+- Với mô hình thử nghiệm có `pilot: true` trong `metadata.json`, ứng dụng chỉ cho phép Dry-Run. Tab Model hiển thị riêng F1 khi dùng lịch sử dự đoán (`self_f1`) và khi có thao tác thật trước đó. F1 đo độ khớp nhãn phím và nút chuột. Để đánh giá hoàn thành kỹ năng, cần kiểm tra cả chuỗi và kết quả trong game.
+
 Trong **Model**, chọn một phiên hoặc tất cả phiên có thao tác. Danh sách bỏ qua phiên không có phím hoặc nút chuột dùng được cho mô hình. Ảnh gốc vẫn được giữ lại. Dùng nhiều phiên độc lập để kiểm chứng trên dữ liệu chưa học. Với một phiên, nên có tối thiểu 45 ảnh liên tục để chia tập. Đây chỉ là mức đủ chạy pipeline. Dữ liệu ngắn không chứng minh khả năng tự chơi.
 
 - **MobileNetV3** tải trọng số ImageNet từ PyTorch ở lần dùng đầu. Có thể bật tinh chỉnh khối cuối trong nửa sau của quá trình học từ hai epoch trở lên.

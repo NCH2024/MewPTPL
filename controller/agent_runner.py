@@ -71,6 +71,8 @@ class AgentRunner:
         try:
             safety = SafetyManager(prefs)
             policy = Inference(folder, cuda)
+            if mode != DRY and policy.pilot:
+                raise ValueError("Mô hình thử nghiệm chỉ hỗ trợ Dry-Run.")
             if self.stop.is_set():
                 return
             self.status = Status("Chuyển sang cửa sổ game trong 15 giây")
