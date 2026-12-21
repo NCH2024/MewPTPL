@@ -28,8 +28,7 @@ class Globe(Desktop):
             (1480, 780),
         )
         self.x, self.y = 110, 50
-        self.zoom = 245
-        self.zoom_step = 15
+        self.zoom = 201
         self.events = []
         self.held = set()
         self.interrupt = None
@@ -65,6 +64,7 @@ class Globe(Desktop):
             self.interrupt()
 
     def key(self, key, down):
+        assert key == "mouse_left"
         self.events.append((key, down))
         if down:
             self.held.add(key)
@@ -72,19 +72,10 @@ class Globe(Desktop):
                 self.start = self.pos
             return
         self.held.remove(key)
-        if key == "m":
-            self.map_open = True
-            return
         sx, sy = self.start
-        dx, dy = self.pos[0] - sx, self.pos[1] - sy
-        if sx == 35:
-            assert sy in (169, 328) and (dx, dy) == (0, 0)
-            self.zoom = max(
-                201, min(294, self.zoom + (1 if sy == 328 else -1) * self.zoom_step)
-            )
-        else:
-            self.x = max(0, min(460, self.x - dx))
-            self.y = max(0, min(190, self.y - dy))
+        assert sx > 100
+        self.x = max(0, min(460, self.x - (self.pos[0] - sx)))
+        self.y = max(0, min(190, self.y - (self.pos[1] - sy)))
 
     def down(self, key):
         return key in self.held
@@ -97,22 +88,19 @@ def scanner(tmp_path, monkeypatch):
     return MapScanner(Globe(), (1, 2), FastCancel(), lambda msg: None)
 
 
-def test_automatic_zoom_and_snake(scanner):
+def test_manual_zoom_and_snake(scanner):
     game = scanner.desktop
-    game.map_open = False
     shots = scanner.run()
-    assert game.events[:2] == [("m", True), ("m", False)]
-    assert game.events.count(("m", True)) == 1
     assert not game.held and game.zoom == 201
     assert (game.x, game.y) == (460, 190)
     saved = read_tiles(scanner.folder, scanner.cancel)
     assert all(slider(frame) == 201 for frame in saved)
-    assert (scanner.folder / "overview.png").exists()
+    assert not (scanner.folder / "overview.png").exists()
     assert not (scanner.folder / "actions.jsonl").exists()
     info = json.loads((scanner.folder / "scan.json").read_text())
     assert info["status"] == "swept"
-    assert info["zoom_steps"][-1]["after"] == 201
-    assert not info["error"] and not info["warning"]
+    assert info["zoom_mode"] == "manual" and info["slider_y"] == 201
+    assert not info["error"]
     assert not interrupted(scanner.folder)
     assert len(saved) == len(shots) == 9
     assert [item["row"] for item in info["tiles"]] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
@@ -122,57 +110,22 @@ def test_automatic_zoom_and_snake(scanner):
     np.testing.assert_allclose(atlas.image.size, (1105, 565), atol=2)
 
 
-def test_stalled_zoom_uses_only_stable_scale(scanner):
-    scanner.desktop.zoom = 294
-    scanner.desktop.zoom_step = 0
-    shots = scanner.run(True)
-    assert len(shots) == 9 and all(slider(frame) == 294 for frame in shots)
-    info = json.loads((scanner.folder / "scan.json").read_text())
-    assert len(info["zoom_steps"]) == 2
-    assert info["warning"] and info["status"] == "swept"
-
-
-def test_zoom_retries_observation_without_extra_clicks(scanner, monkeypatch):
+def test_gameplay_never_sends_m_or_clicks(scanner):
     game = scanner.desktop
-    game.zoom = 294
-    game.zoom_step = 100
-    original = game.grab
-    delays = [None, 275, 241, 210]
-
-    def transition(camera, box):
-        frame = original(camera, box)
-        if getattr(game, "pos", None) == (35, 169):
-            frame[155:181, 20:50] = 0
-        if game.zoom == 201 and delays:
-            y = delays.pop(0)
-            frame[182:314, 23:48] = 40
-            if y is not None:
-                cv.circle(frame, (35, y), 12, (245, 200, 99), -1)
-        return frame
-
-    monkeypatch.setattr(game, "grab", transition)
-    monkeypatch.setattr(scanner, "sweep", lambda frame: None)
-    scanner.run(True)
-    assert game.events == [("mouse_left", True), ("mouse_left", False)]
-    assert scanner.zoom == 201 and not delays
+    game.map_open = False
+    with pytest.raises(RuntimeError):
+        scanner.run()
+    assert not game.events and scanner.folder is None
 
 
-def test_f10_during_zoom_releases_mouse_and_records_cause(scanner, monkeypatch):
+def test_scale_change_stops_before_next_drag(scanner):
     game = scanner.desktop
-    game.zoom = 294
-    original = game.key
-
-    def interrupt(key, down):
-        original(key, down)
-        if down:
-            scanner.cancel.set()
-
-    monkeypatch.setattr(game, "key", interrupt)
-    with pytest.raises(InterruptedError):
-        scanner.run(True)
-    info = json.loads((scanner.folder / "scan.json").read_text())
-    assert info["phase"] == "zoom_in" and info["error"] and not info["tiles"]
+    game.interrupt = lambda: setattr(game, "zoom", 245)
+    with pytest.raises(RuntimeError, match="Zoom"):
+        scanner.run()
     assert not game.held
+    assert game.events == [("mouse_left", True), ("mouse_left", False)]
+    assert json.loads((scanner.folder / "scan.json").read_text())["error"]
 
 
 @pytest.mark.parametrize("error", ["stop", "focus", "resize", "lost_map", "input"])
@@ -193,7 +146,7 @@ def test_release_even_on_error(scanner, error):
 
     game.interrupt = interrupt
     with pytest.raises((OSError, RuntimeError)):
-        scanner.run(False)
+        scanner.run()
     assert game.events == [("mouse_left", True), ("mouse_left", False)]
     assert not game.held
     assert (
@@ -231,7 +184,7 @@ def test_recover_partial_after_f10(scanner):
 
     scanner.progress = stop_at_two_tiles
     with pytest.raises(InterruptedError):
-        scanner.run(False)
+        scanner.run()
     assert interrupted(scanner.folder)
     scanner.cancel.clear()
     shots = read_tiles(scanner.folder, scanner.cancel)
@@ -261,10 +214,9 @@ def test_panel_scan_then_reload(scanner):
         rt.rec.target = scanner.target
         rt.cancel_map = scanner.cancel
         panel = app.zones.planet
-        panel.zoom.value = "keep"
         await panel.collect(SimpleNamespace(control=panel.auto))
         assert panel.draft and not rt.busy and not app.prefs.reference
-        assert scanner.desktop.zoom == 245
+        assert scanner.desktop.zoom == 201
         assert not any(name == "m" for name, _ in scanner.desktop.events)
         source = next(k for k in panel.sources if k.startswith("Quét "))
         assert (panel.sources[source] / "draft.png").exists()

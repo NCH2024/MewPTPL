@@ -25,7 +25,7 @@ def test_resize_editor_and_draft_preserves_normalized_points():
         z.tool.value = "rectangle"
         await z.switch(None)
         initial = z.width
-        assert not app.wide and z.planet.zoom.value == "keep"
+        assert not app.wide
         await z.point(SimpleNamespace(local_x=z.width * 0.2, local_y=z.height * 0.4))
         for width, height in [(1920, 1009), (816, 620), (364, 742)]:
             page.width, page.height = width, height

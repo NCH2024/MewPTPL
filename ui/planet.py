@@ -21,11 +21,6 @@ class PlanetPanel:
         self.views = []
         self.draft = None
         self.partial = False
-        self.zoom = choice(
-            "Khi quét tự động",
-            [("max", "Toàn cảnh rồi zoom tối đa"), ("keep", "Giữ zoom hiện tại")],
-            "keep",
-        )
         self.auto = button("Quét bản đồ tự động", self.collect, ft.Icons.PLAY_ARROW)
         self.stop = button("Hủy quét · F10", self.app.stop, ft.Icons.STOP, False)
         self.source = choice("Lần quét hoặc phiên ghi", [])
@@ -83,16 +78,14 @@ class PlanetPanel:
             rt.map_progress = text
 
         folder = None
-        warning = ""
         partial = False
         rt.map_progress = "Đang tìm các góc bản đồ…"
         self.app.sync()
         try:
             if live:
                 scanner = MapScanner(rt.desktop, target, rt.cancel_map, progress)
-                shots = await asyncio.to_thread(scanner.run, self.zoom.value == "max")
+                shots = await asyncio.to_thread(scanner.run)
                 folder = scanner.folder
-                warning = scanner.warning
             elif e.control is self.add_map:
                 frame = normalized(np.asarray(self.zones.shot))
                 if frame is None:
@@ -144,13 +137,9 @@ class PlanetPanel:
                 ft.dropdown.Option(str(i), f"Góc {i + 1}") for i in range(len(shots))
             ]
             self.sample.value = None
-            self.status.value = (
-                (warning + " " if warning else "")
-                + ("Lần quét bị ngắt. " if partial else "")
-                + (
-                    f"Nháp · ghép {atlas.accepted}/{atlas.total} góc. Kiểm tra đường nối trước khi lưu. "
-                    "Màu xám là khu vực chưa quét. Có thể chụp thêm góc M để bù."
-                )
+            self.status.value = ("Lần quét bị ngắt. " if partial else "") + (
+                f"Nháp · ghép {atlas.accepted}/{atlas.total} góc. Kiểm tra đường nối trước khi lưu. "
+                "Màu xám là khu vực chưa quét. Có thể chụp thêm góc M để bù."
             )
         except Exception as exc:  # noqa: BLE001 - include native Win32 and MSS capture errors
             self.status.value = str(exc) + (
@@ -214,7 +203,6 @@ class PlanetPanel:
         rt = self.app.runtime
         busy = rt.busy
         self.auto.disabled = busy or not rt.rec.target or self.app.preview
-        self.zoom.disabled = busy or self.app.preview
         self.stop.visible = rt.mapping
         self.source.disabled = busy or self.app.preview
         self.import_maps.disabled = busy or not self.source.value or self.app.preview
@@ -236,9 +224,8 @@ class PlanetPanel:
         return card(
             section("Bản đồ hành tinh · M", ft.Icons.MAP_OUTLINED, "#83A5FC"),
             note(
-                "Chọn Petit Planet ở tab Ghi. Bấm quét rồi chuyển về game trong 15 giây. Ứng dụng có thể bấm M và kéo chuột trái. Không che game hoặc dùng chuột khi quét."
+                "Chọn Petit Planet ở tab Ghi. Trong game, mở M và tự zoom tối đa. Bấm quét rồi chuyển về game trong 15 giây. Để yên chuột và giữ nguyên zoom. F10 để dừng."
             ),
-            self.zoom,
             self.auto,
             self.stop,
             self.status,

@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from ai.audit import audit
 from ai.dataset import COLUMNS, LENGTH, has_labels, read_session, split
 from ai.inference import Action, Inference
 from ai.trainer import train
+from tests.test_planet import screen
 
 
 def dataset(root, n=48):
@@ -27,6 +29,22 @@ def dataset(root, n=48):
             }
             log.write(json.dumps(row) + "\n")
     return root
+
+
+def test_audit_and_map_exclusion(tmp_path):
+    folder = dataset(tmp_path / "session")
+    Image.fromarray(screen()).save(folder / "15.jpg", quality=95)
+    original = (folder / "actions.jsonl").read_bytes()
+    report = audit(folder)
+    assert report["map_frames"] == 1 and report["errors"] == 0
+    assert report["mouse_moves"] == 46 and report["press"]["tab"] == 16
+    train, _ = split([folder])
+    assert all(not (seq[0].time <= 15 * 125 <= seq[-1].time) for seq in train.windows)
+    (folder / "5.jpg").write_bytes((folder / "4.jpg").read_bytes())
+    (folder / "7.jpg").write_bytes(b"bad jpeg")
+    report = audit(folder)
+    assert report["errors"] == 1 and report["duplicates"] == 1
+    assert original == (folder / "actions.jsonl").read_bytes()
 
 
 def test_labels_and_split(tmp_path):

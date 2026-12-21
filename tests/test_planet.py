@@ -84,6 +84,32 @@ def test_no_live_commands_from_map(tmp_path, monkeypatch, kind):
             AgentRunner(Desktop()).start((1, 1), "model", mode, prefs)
 
 
+@pytest.mark.parametrize("kind", ["blocked", "pass", "water", "farm"])
+def test_planet_boundary_overlap_and_unseen(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr("config.preferences.PROFILES", tmp_path)
+    atlas = Image.new("RGBA", (400, 400), "white")
+    atlas.putpixel((201, 201), (0, 0, 0, 0))
+    atlas.save(tmp_path / "map.png")
+    zone = {
+        "name": "test",
+        "kind": kind,
+        "points": [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]],
+    }
+    p = Preferences(layout="planet", reference="map.png", zones=[zone], buffer=0.05)
+    b = NoGoZoneBlocker(p)
+    assert b.classify((200, 200)).state == kind.upper()
+    assert b.classify((201, 201)).state == "UNKNOWN"
+    assert b.classify((90, 200)).state == "WARNING"
+    assert b.classify((110, 200)).state == (
+        "BLOCKED" if kind == "blocked" else "WARNING"
+    )
+    assert b.classify((70, 200)).state == "UNKNOWN"
+    p.zones.append(dict(zone, name="other", kind="water"))
+    assert NoGoZoneBlocker(p).classify((200, 200)).state == (
+        "BLOCKED" if kind == "blocked" else "UNKNOWN"
+    )
+
+
 def test_draft_does_not_overwrite_settings(tmp_path, monkeypatch):
     monkeypatch.setattr("config.preferences.PROFILES", tmp_path)
     monkeypatch.setattr("ui.zones.PROFILES", tmp_path)

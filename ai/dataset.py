@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from config.preferences import ALLOWED, MOVES
+from safety.planet import normalized
 
 LENGTH = 8
 SIZE = 224
@@ -57,6 +58,7 @@ class Row:
     time: float
     fps: int
     action: np.ndarray
+    map_open: bool = False
 
 
 def read_session(folder):
@@ -69,7 +71,7 @@ def read_session(folder):
                 if path.parent != folder.resolve() or not path.is_file():
                     raise ValueError("Không tìm thấy ảnh trong phiên")
                 with Image.open(path) as im:
-                    im.verify()
+                    map_open = normalized(np.asarray(im.convert("RGB"))) is not None
                 t, fps = float(raw["t_ms"]), int(raw["fps"])
                 if (
                     not np.isfinite(t)
@@ -100,7 +102,7 @@ def read_session(folder):
                 vec = encode(set(raw["keys"]), pressed, raw["mouse"])
                 if vec.shape != (N + 2,) or not np.isfinite(vec).all():
                     raise ValueError("Nhãn chuột sai")
-                rows.append(Row(path, t, fps, vec))
+                rows.append(Row(path, t, fps, vec, map_open))
             except (ValueError, TypeError, KeyError, OSError) as err:
                 raise ValueError(f"{folder.name}, dòng {i}: {err}") from err
     if len(rows) < LENGTH + 1:
@@ -114,6 +116,10 @@ class Sequences:
         for rows in sessions:
             start = 0
             for i, r in enumerate(rows):
+                # Neither inputs nor the prediction target may span an M screen.
+                if r.map_open:
+                    start = i + 1
+                    continue
                 if i and (
                     r.time - rows[i - 1].time > 2000 / r.fps or r.fps != rows[i - 1].fps
                 ):

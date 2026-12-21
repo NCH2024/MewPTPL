@@ -28,21 +28,6 @@ def slider(frame):
     return int(centers[0]) if len(centers) == 1 else None
 
 
-def gameplay(rgb):
-    # Only allow the M shortcut when the Tab tool circle and the three
-    # bottom-left key labels are visible. Menus and loading screens fail closed.
-    gray = cv.cvtColor(
-        cv.resize(rgb, (960, 540), interpolation=cv.INTER_AREA), cv.COLOR_RGB2GRAY
-    )
-    if np.mean(gray[414:442, 899:927] > 180) < 0.6:
-        return False
-    for x, y in [(32, 517), (75, 517), (118, 517), (914, 455)]:
-        key = gray[y - 6 : y + 6, x - 8 : x + 8]
-        if (key < 110).sum() < 35 or (key > 190).sum() < 6:
-            return False
-    return True
-
-
 def thumbnail(frame):
     return cv.resize(frame[65:360, 170:805], (160, 74), interpolation=cv.INTER_AREA)
 
@@ -115,8 +100,6 @@ class MapScanner:
         self.seen = []
         self.steps = [225, 125]
         self.zoom = None
-        self.zoom_log = []
-        self.warning = ""
 
     def guard(self, delay=0):
         if delay:
@@ -136,7 +119,7 @@ class MapScanner:
         self.guard()
         return img
 
-    def stable(self, opening=False, zooming=False):
+    def stable(self, opening=False):
         prev = None
         last_thumb = None
         count = 0
@@ -145,7 +128,7 @@ class MapScanner:
             frame = normalized(self.capture())
             thumb = slider(frame) if frame is not None else None
             if thumb is None:
-                if not (opening or zooming):
+                if not opening:
                     raise RuntimeError("Mất bản đồ M. Đã dừng kéo.")
                 prev = None
                 continue
@@ -159,11 +142,13 @@ class MapScanner:
             )
             prev = small
             last_thumb = thumb
-            if count >= (4 if zooming else 3):
+            if count >= 3:
                 if self.zoom is not None and abs(thumb - self.zoom) > 3:
                     raise RuntimeError("Zoom đã thay đổi khi quét.")
                 return frame
-        raise RuntimeError("Không thấy bản đồ M ổn định. Mở M và thử lại ở 16:9.")
+        raise RuntimeError(
+            "Không thấy bản đồ M ổn định. Mở M ở 16:9, zoom tối đa rồi quét lại."
+        )
 
     def cursor(self, x, y):
         self.guard()
@@ -173,13 +158,11 @@ class MapScanner:
             box["top"] + round(y * box["height"] / 540),
         )
 
-    def prepare_mouse(self, frame, start, *, zoom=False):
+    def prepare_mouse(self, frame, start):
         if self.device.down("mouse_left") or self.device.down("mouse_right"):
             raise RuntimeError("Hãy nhả các nút chuột trước khi quét.")
-        # Validate both zoom icons before hover can obscure one of them.
-        if not zoom:
-            self.cursor(*start)
-            self.guard(0.06)
+        self.cursor(*start)
+        self.guard(0.06)
         current = normalized(self.capture())
         knob = slider(current) if current is not None else None
         if (
@@ -188,9 +171,6 @@ class MapScanner:
             or cv.absdiff(thumbnail(frame), thumbnail(current)).mean() > 5
         ):
             raise RuntimeError("Ảnh M thay đổi trước thao tác chuột. Đã dừng.")
-        if zoom:
-            self.cursor(*start)
-            self.guard(0.04)
         if self.device.down("mouse_left") or self.device.down("mouse_right"):
             raise RuntimeError("Hãy nhả các nút chuột trước khi quét.")
         self.guard()
@@ -215,43 +195,6 @@ class MapScanner:
         self.cursor(100, 90)
         self.guard(0.22)
         return self.stable()
-
-    def zoom_to(self, frame, up):
-        # Use discrete +/- presses. The thumb can be obscured by hover or
-        # animation during a drag. Re-read it only after parking the pointer.
-        direction = "in" if up else "out"
-        stalled = 0
-        for attempt in range(21):
-            thumb = slider(frame)
-            if (up and thumb <= 207) or (not up and thumb >= 290):
-                return frame
-            if stalled >= 2 or attempt == 20:
-                break
-            self.progress(
-                f"{'Phóng to' if up else 'Thu nhỏ'} · bước {attempt + 1} · F10 dừng"
-            )
-            self.prepare_mouse(frame, (35, 169 if up else 328), zoom=True)
-            self.device.key("mouse_left", True)
-            try:
-                self.guard(0.075)
-            finally:
-                self.device.key("mouse_left", False)
-            self.cursor(100, 90)
-            self.guard(0.22)
-            frame = self.stable(zooming=True)
-            new = slider(frame)
-            self.zoom_log.append(
-                {"direction": direction, "before": thumb, "after": new}
-            )
-            change = (thumb - new) if up else (new - thumb)
-            if change < -2:
-                raise RuntimeError(
-                    "Zoom đổi ngược hướng. Đã dừng, hãy thử giữ zoom hiện tại."
-                )
-            stalled = stalled + 1 if change < 2 else 0
-        self.warning = "Không đạt mức zoom yêu cầu. Đã dùng mức ổn định hiện tại."
-        self.progress(self.warning)
-        return frame
 
     def save_tile(self, frame, row):
         sample = thumbnail(frame)
@@ -320,7 +263,7 @@ class MapScanner:
                 direction *= -1
             self.save_tile(frame, row)
 
-    def run(self, auto_zoom=True):
+    def run(self):
         title = self.desktop.windows().get(self.target, "")
         if "".join(title.lower().split()) != "petitplanet":
             raise ValueError("Chọn đúng cửa sổ Petit Planet trong tab Ghi.")
@@ -342,34 +285,16 @@ class MapScanner:
         self.device = self.desktop.WindowsInput(self.target)
         self.guard(0.5)
         with self.desktop.capture() as self.camera:
-            rgb = self.capture()
-            if normalized(rgb) is None and gameplay(rgb):
-                self.guard(0.2)
-                if gameplay(self.capture()) and not self.device.down("m"):
-                    self.guard()
-                    self.device.key("m", True)
-                    try:
-                        self.guard(0.07)
-                    finally:
-                        self.device.key("m", False)
+            self.progress("Đang kiểm tra bản đồ M và mức zoom bạn đã chọn…")
             frame = self.stable(opening=True)
+            self.zoom = slider(frame)
             self.folder = SCANS / (
                 datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:6]
             )
             self.folder.mkdir(parents=True)
             status = "interrupted"
             error = ""
-            phase = "zoom_out"
             try:
-                if auto_zoom:
-                    self.progress("Chụp toàn cảnh và phóng to…")
-                    frame = self.zoom_to(frame, False)
-                    if not self.warning:
-                        Image.fromarray(frame).save(self.folder / "overview.png")
-                        phase = "zoom_in"
-                        frame = self.zoom_to(frame, True)
-                self.zoom = slider(frame)
-                phase = "sweep"
                 self.sweep(frame)
                 self.guard()
                 status = "swept"
@@ -382,10 +307,9 @@ class MapScanner:
                     "status": status,
                     "slider_y": self.zoom,
                     "tiles": self.log,
-                    "phase": phase,
+                    "phase": "sweep",
                     "error": error,
-                    "warning": self.warning,
-                    "zoom_steps": self.zoom_log,
+                    "zoom_mode": "manual",
                     "size": [self.box["width"], self.box["height"]],
                 }
                 (self.folder / "scan.json").write_text(

@@ -170,7 +170,6 @@ class App:
             self.model.camera,
             self.zones.layout,
             self.zones.planet.source,
-            self.zones.planet.zoom,
         ):
             menu.width = fields
         self.record.target.width = fields - 60

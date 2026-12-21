@@ -63,6 +63,10 @@ class NoGoZoneBlocker:
         if pos is None or not self.localizer or not (self.zones or self.anchors):
             return Decision("UNKNOWN", "Cần xác nhận vị trí, vùng cấm hoặc mốc", pos)
         x, y = pos
+        if self.planet and not (
+            0 <= x < self.w and 0 <= y < self.h and self.localizer.mask[int(y), int(x)]
+        ):
+            return Decision("UNKNOWN", "Ngoài phần bản đồ đã quét")
         distance = min(x, y, self.w - x, self.h - y)
         if distance < 0:
             return Decision("UNKNOWN", "Ngoài bản đồ")
