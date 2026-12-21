@@ -11,6 +11,7 @@ from pynput import keyboard, mouse
 from win32process import GetWindowThreadProcessId
 
 from config.settings import HOTKEYS, KEYS
+from overlay.live import GameOverlay  # noqa: F401 - desktop capability used by AgentRunner
 
 
 def windows():

@@ -5,9 +5,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ai.dataset import LENGTH
 from ai.inference import Action, Inference
 from config.preferences import MOVES
 from controller.input_executor import DRY, FULL, MODES, SEMI, InputExecutor, filtered
+from overlay.detection import Detector
+from overlay.render import Frame, prediction_line
 from safety.safety_manager import SafetyManager
 
 
@@ -21,6 +24,7 @@ class Status:
     fps: float = 0
     ms: float = 0
     icon: str = ""
+    objects: str = ""
 
 
 class AgentRunner:
@@ -68,6 +72,7 @@ class AgentRunner:
 
     def run(self, target, folder, mode, prefs, cuda):
         watchdog = None
+        overlay = detector = None
         try:
             safety = SafetyManager(prefs)
             policy = Inference(folder, cuda)
@@ -95,11 +100,28 @@ class AgentRunner:
                 watchdog = threading.Thread(target=self.executor.watch, daemon=True)
                 watchdog.start()
             with self.desktop.capture() as camera:
-                self.loop(camera, rect, focus, mode, prefs, policy, safety)
+                if (
+                    mode == DRY
+                    and prefs.overlay
+                    and hasattr(self.desktop, "GameOverlay")
+                ):
+                    if prefs.overlay_boxes:
+                        detector = Detector()
+                    overlay = self.desktop.GameOverlay(
+                        self.desktop, rect, focus, self.stop
+                    )
+                    overlay.start(camera)
+                self.loop(
+                    camera, rect, focus, mode, prefs, policy, safety, overlay, detector
+                )
         except Exception as exc:  # noqa: BLE001 - contain all failures at the thread boundary
             self.status = Status(f"Dừng · {exc}")
         finally:
             self.stop.set()
+            if overlay:
+                overlay.close()
+            if detector:
+                detector.close()
             if self.executor:
                 self.executor.release()
             if watchdog:
@@ -107,9 +129,21 @@ class AgentRunner:
             if self.executor and self.executor.failure:
                 self.status = Status(self.executor.failure, "EMERGENCY")
 
-    def loop(self, camera, rect, focus, mode, prefs, policy, safety):
+    def loop(
+        self,
+        camera,
+        rect,
+        focus,
+        mode,
+        prefs,
+        policy,
+        safety,
+        overlay=None,
+        detector=None,
+    ):
         previous = Action()
         last = None
+        seen = 0
         while not self.stop.is_set():
             tick = time.monotonic()
             if not focus():
@@ -143,6 +177,8 @@ class AgentRunner:
                     continue
                 return
             prediction = policy.predict(rgb, previous, prefs.icon_roi)
+            seen += 1
+            boxes = detector.detect(rgb) if detector else ()
             if self.stop.is_set():
                 return
             # After inference, recheck the current map before committing any OS input.
@@ -169,15 +205,38 @@ class AgentRunner:
                 if self.stop.is_set():
                     return
             elapsed = time.monotonic() - tick
+            fps = 0 if last is None else 1 / max(0.001, tick - last)
+            objects = ""
+            if overlay:
+                overlay.check()
+                if not focus():
+                    raise RuntimeError("Cửa sổ đã đổi hoặc mất focus")
+                overlay.frame = Frame(
+                    tick,
+                    prediction_line(prediction, boxes),
+                    decision.state,
+                    decision.reason,
+                    boxes,
+                    fps,
+                    elapsed * 1000,
+                    seen >= LENGTH,
+                )
+                if detector:
+                    objects = " · ".join(f"{b.label} {b.score:.2f}" for b in boxes) or (
+                        "Chưa khớp đối tượng"
+                        if detector.patterns
+                        else "Chưa có mẫu trong data/overlay"
+                    )
             self.status = Status(
                 f"{mode} · {policy.provider.replace('ExecutionProvider', '')}",
                 decision.state,
                 decision.reason,
                 prediction.describe(),
                 command.describe(),
-                0 if last is None else 1 / max(0.001, tick - last),
+                fps,
                 elapsed * 1000,
                 policy.icon,
+                objects,
             )
             last = tick
             previous = prediction if mode == DRY else command

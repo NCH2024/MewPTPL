@@ -26,6 +26,8 @@ ALLOWED = (KEYS | set(BUTTONS)) - set(MOVES) - {"shift", "ctrl", "tab"}
 class Preferences:
     dark: bool = True
     pin: bool = False
+    overlay: bool = True
+    overlay_boxes: bool = True
     alternate: bool = False
     fps: int = 8
     interval: float = 1.0

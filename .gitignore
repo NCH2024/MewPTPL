@@ -5,6 +5,7 @@ datasets/
 .pytest_cache/
 models/
 data/safety_profiles/
+data/overlay/
 data/external_images/*
 !data/external_images/.gitkeep
 data/preferences.json*

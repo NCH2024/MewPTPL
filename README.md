@@ -67,6 +67,18 @@ Khi phóng to cửa sổ MewPTPL, các tab tự chuyển sang hai cột. Trong *
 - Chụp lại ở nhiều vị trí và chọn **Kiểm tra trên ảnh vừa chụp**. Kiểm tra cả phía trong, sát biên và phía ngoài. Chọn công cụ vẽ để xem chấm vị trí trên bản đồ. Xác nhận khoảng cách vùng đệm đủ lớn cho tầm tương tác và tốc độ di chuyển.
 - Chỉnh ngưỡng chuyển động, thời gian kiểm tra, ngưỡng pixel và thời gian lùi theo cảnh thực tế. Nhấn **Lưu cấu hình**. Sau khi đổi độ phân giải, bản đồ, nhân vật hoặc HUD, kiểm tra và hiệu chỉnh lại trước khi chạy.
 
+### Popup và khung nhận diện trên Windows
+
+1. Mở Petit Planet ở chế độ cửa sổ hoặc cửa sổ không viền. Ở **Ghi**, chọn đúng cửa sổ game. Chọn mô hình ONNX trong **Model**.
+2. Ở **Home**, chọn **Dry-Run**, bật **Popup dự đoán trên game** và **Khung và nhãn đối tượng**. Nhấn **Bắt đầu**. Cửa sổ chính tự thu nhỏ và tạm bỏ ghim. Chuyển về game trong 15 giây. Không cần mở M.
+3. Popup né chuột và hiển thị dự đoán sau 8 khung hình. Khi chưa thấy M, trạng thái khóa lệnh vẫn cho phép quan sát. Dry-Run không gửi phím hoặc chuột. **F10** dừng và khôi phục cửa sổ chính. Đổi kích thước game hoặc chuyển ứng dụng sẽ dừng phiên. Khung quá 300 ms bị ẩn.
+
+Nhãn xanh chỉ vùng khớp mẫu trong cảnh. Nhãn vàng có chữ HUD chỉ biểu tượng giao diện. Số bên cạnh là điểm tương đồng hình ảnh. Bộ so khớp OpenCV hoạt động độc lập với mô hình dự đoán thao tác và không điều khiển game. Các góc nhìn mới, vật bị che, thay đổi kích thước hoặc ánh sáng có thể làm mất nhãn hay nhận nhầm.
+
+Ảnh mẫu nằm cục bộ ở `data/overlay/<tên nhãn>/*.png`, tách riêng khỏi ảnh huấn luyện. Cắt sát một đối tượng trên ảnh ghi 960 × 540, từ 16 × 12 tới 600 × 450 px. Đặt tên thư mục bắt đầu bằng `HUD ` cho mẫu giao diện. Đợt chạy kế tiếp nạp tối đa 48 mẫu đầu theo tên. Máy chưa có mẫu vẫn xem được popup dự đoán. Mẫu cá nhân không kèm theo kho Git.
+
+Lớp nổi là cửa sổ Windows riêng cho phép nhấp xuyên. Khi khởi động, ứng dụng kiểm tra đường chụp MSS bằng ô màu nhỏ. Nếu Windows không cho tách lớp nổi khỏi ảnh đầu vào, tắt **Popup dự đoán trên game** để xem trong Home. Chế độ toàn màn hình độc quyền có thể che lớp nổi.
+
 ### 3. Huấn luyện
 
 - Muốn giữ riêng một phiên kiểm thử, tạo tệp `datasets/holdout/<tên thư mục phiên>.txt`. Tệp có thể ghi lý do giữ riêng. Tab Model sẽ bỏ qua phiên này kể cả khi chọn tất cả. Bộ chia dữ liệu cũng từ chối nếu nhận trực tiếp đường dẫn tới phiên đó. Xóa tệp đánh dấu khi kết thúc đợt kiểm thử và muốn đưa phiên vào tập học.

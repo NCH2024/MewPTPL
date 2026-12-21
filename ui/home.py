@@ -15,6 +15,21 @@ class Home:
         self.sent = ft.Text(size=14)
         self.note = note()
         self.details = note()
+        self.objects = note()
+        self.minimized_for_game = False
+        self.overlay = ft.Switch(
+            label="Popup dự đoán trên game",
+            value=app.prefs.overlay,
+            on_change=self.change_overlay,
+        )
+        self.boxes = ft.Switch(
+            label="Khung và nhãn đối tượng",
+            value=app.prefs.overlay_boxes,
+            on_change=self.change_overlay,
+        )
+        self.hint = note(
+            "Dry-Run sẽ thu nhỏ app. Chuyển về game trong 15 giây. F10 dừng và mở lại app."
+        )
         self.start = button("Bắt đầu", self.launch, ft.Icons.PLAY_ARROW_ROUNDED)
         self.kill = button(
             "Dừng khẩn cấp   ·   F10", app.stop, ft.Icons.STOP_CIRCLE_OUTLINED, False
@@ -24,6 +39,12 @@ class Home:
 
     async def change(self, e):
         self.app.sync()
+
+    async def change_overlay(self, e):
+        self.app.prefs.overlay = self.overlay.value
+        self.app.prefs.overlay_boxes = self.boxes.value
+        self.app.sync()
+        await self.app.save()
 
     async def launch(self, e):
         if self.app.runtime.agent.active:
@@ -41,6 +62,15 @@ class Home:
             app.runtime.start(
                 app.model.selected(), self.mode.value, app.prefs, app.model.gpu.value
             )
+            if (
+                self.mode.value == DRY
+                and app.prefs.overlay
+                and app.runtime.agent.active
+                and hasattr(app.desktop, "GameOverlay")
+            ):
+                self.minimized_for_game = True
+                app.page.window.always_on_top = False
+                app.page.window.minimized = True
         except (ValueError, OSError) as err:
             app.runtime.error = str(err)
         app.sync()
@@ -49,11 +79,20 @@ class Home:
         rt = self.app.runtime
         status = rt.agent.status
         busy = rt.agent.active
+        if self.minimized_for_game and not busy:
+            self.minimized_for_game = False
+            self.app.page.window.minimized = False
+            self.app.page.window.always_on_top = self.app.prefs.pin
         planet = self.app.prefs.layout == "planet"
         pilot = self.app.model.pilot
         if planet or pilot:
             self.mode.value = DRY
         self.mode.disabled = rt.busy or planet or pilot
+        self.overlay.disabled = rt.busy or self.mode.value != DRY
+        self.boxes.disabled = self.overlay.disabled or not self.overlay.value
+        self.hint.visible = self.mode.value == DRY and self.overlay.value
+        self.objects.value = status.objects
+        self.objects.visible = bool(status.objects)
         self.start.disabled = rt.busy and not busy
         self.start.text = (
             "Dừng bot"
@@ -102,12 +141,13 @@ class Home:
                 section("Trạng thái", ft.Icons.INSIGHTS, ft.Colors.PRIMARY),
                 self.message,
                 self.details,
+                self.objects,
                 self.prediction,
                 self.sent,
                 ft.Divider(height=1),
                 self.safety,
             ),
-            card(self.mode, self.note),
+            card(self.mode, self.note, self.overlay, self.boxes, self.hint),
             self.start,
             self.kill,
         ]
