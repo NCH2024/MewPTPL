@@ -19,13 +19,26 @@ def slider(frame):
     """Read the gold thumb on the left zoom track in 960x540 coordinates."""
     hsv = cv.cvtColor(frame[182:314, 23:48], cv.COLOR_RGB2HSV)
     gold = cv.inRange(hsv, (12, 100, 165), (29, 255, 255))
-    blobs = cv.connectedComponentsWithStats(gold)[2][1:]
+    # The filled rail (18 px) joins the thumb (25 px) at higher zoom.
+    # Only the thumb spans both shoulders, regardless of the rail's length.
+    left = np.count_nonzero(gold[:, :4], axis=1)
+    right = np.count_nonzero(gold[:, -4:], axis=1)
+    wide = (left >= 2) & (right >= 2) & (np.count_nonzero(gold, axis=1) >= 20)
+    edges = np.flatnonzero(np.diff(np.r_[False, wide, False]))
     centers = [
-        182 + y + h // 2
-        for x, y, w, h, area in blobs
-        if 16 <= w <= 25 and 15 <= h <= 31 and area >= 230
+        (start + end) // 2
+        for start, end in edges.reshape(-1, 2)
+        if 7 <= end - start <= 21
     ]
-    return int(centers[0]) if len(centers) == 1 else None
+    if len(centers) != 1:
+        return None
+    y = int(centers[0])
+    if not 198 <= 182 + y <= 298:
+        return None
+    # Reject short horizontal streaks without the rounded top and bottom.
+    if not (gold[y - 10, 12] and gold[y + 10, 12]):
+        return None
+    return 182 + y
 
 
 def thumbnail(frame):
@@ -123,12 +136,19 @@ class MapScanner:
         prev = None
         last_thumb = None
         count = 0
+        missing_thumb = 0
         for _ in range(36):
             self.guard(0.12)
             frame = normalized(self.capture())
             thumb = slider(frame) if frame is not None else None
             if thumb is None:
+                if frame is not None:
+                    missing_thumb += 1
                 if not opening:
+                    if frame is not None:
+                        raise RuntimeError(
+                            "Không đọc được thanh zoom bên trái. Đã dừng kéo."
+                        )
                     raise RuntimeError("Mất bản đồ M. Đã dừng kéo.")
                 prev = None
                 continue
@@ -146,6 +166,10 @@ class MapScanner:
                 if self.zoom is not None and abs(thumb - self.zoom) > 3:
                     raise RuntimeError("Zoom đã thay đổi khi quét.")
                 return frame
+        if missing_thumb >= 3:
+            raise RuntimeError(
+                "Đã thấy bản đồ M nhưng không đọc được mức zoom. Để thanh zoom bên trái hiển thị trọn vẹn rồi thử lại."
+            )
         raise RuntimeError(
             "Không thấy bản đồ M ổn định. Mở M ở 16:9, zoom tối đa rồi quét lại."
         )
@@ -187,8 +211,15 @@ class MapScanner:
                 self.guard(0.018)
                 if i in (6, 12):
                     current = normalized(self.capture())
-                    if current is None or slider(current) is None:
+                    if current is None:
                         raise RuntimeError("Mất bản đồ M. Đã dừng kéo.")
+                    thumb = slider(current)
+                    if thumb is None:
+                        raise RuntimeError(
+                            "Không đọc được thanh zoom bên trái. Đã dừng kéo."
+                        )
+                    if self.zoom is not None and abs(thumb - self.zoom) > 3:
+                        raise RuntimeError("Zoom đã thay đổi khi quét.")
             self.guard(0.1)
         finally:
             self.device.key("mouse_left", False)

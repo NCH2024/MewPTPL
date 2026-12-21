@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from controller.map_scanner import MapScanner, interrupted, read_tiles, slider
-from safety.planet import stitch
+from safety.planet import normalized, stitch
 from tests.test_phase1 import Desktop
 from ui.app import build
 
@@ -51,7 +51,10 @@ class Globe(Desktop):
         for x, y, h in ((35, 167, 7), (35, 328, 3), (917, 31, 14)):
             frame[y - 7 : y - 7 + h, x - 7 : x + 7] = 255
         frame[182:314, 23:48] = 40
+        # The game fills the track from the thumb down to its lower endpoint.
+        frame[self.zoom : 295, 26:44] = (245, 200, 99)
         cv.circle(frame, (35, self.zoom), 12, (245, 200, 99), -1)
+        cv.circle(frame, (35, self.zoom), 3, (210, 164, 53), -1)
         return frame
 
     def WindowsInput(self, target):
@@ -86,6 +89,44 @@ def scanner(tmp_path, monkeypatch):
     monkeypatch.setattr("controller.map_scanner.SCANS", tmp_path)
     monkeypatch.setattr("ui.planet.SCANS", tmp_path)
     return MapScanner(Globe(), (1, 2), FastCancel(), lambda msg: None)
+
+
+@pytest.mark.parametrize("zoom", [203, 225, 247, 273, 288, 294])
+def test_slider_with_filled_track(scanner, zoom):
+    game = scanner.desktop
+    game.zoom = zoom
+    frame = game.grab(None, None)
+    assert slider(frame) == zoom
+    # Also check resampling a slightly cropped 1080p capture.
+    resized = normalized(cv.resize(frame, (1919, 1079)))
+    assert abs(slider(resized) - zoom) <= 1
+
+
+def test_slider_rejects_missing_or_ambiguous_thumb(scanner):
+    frame = scanner.desktop.grab(None, None)
+    frame[182:314, 23:48] = 40
+    frame[194:303, 26:44] = (245, 200, 99)
+    assert slider(frame) is None
+    for y in (203, 270):
+        cv.circle(frame, (35, y), 13, (245, 200, 99), -1)
+    assert slider(frame) is None
+    frame[182:314, 23:48] = (245, 200, 99)
+    assert slider(frame) is None
+
+
+def test_unreadable_zoom_explains_failure_without_input(scanner, monkeypatch):
+    game = scanner.desktop
+    grab = game.grab
+
+    def hidden(camera, box):
+        frame = grab(camera, box)
+        frame[182:314, 23:48] = 40
+        return frame
+
+    monkeypatch.setattr(game, "grab", hidden)
+    with pytest.raises(RuntimeError, match="thanh zoom"):
+        scanner.run()
+    assert not game.events
 
 
 def test_manual_zoom_and_snake(scanner):
