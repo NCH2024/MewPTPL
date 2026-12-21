@@ -196,6 +196,15 @@ class WindowsInput:
         event.mi.dx, event.mi.dy, event.mi.flags = dx, dy, 1
         self.send(event)
 
+    def cursor(self, x, y):
+        if (
+            not focus(self.target)
+            or win.GetAncestor(win.WindowFromPoint((x, y)), 2) != self.target[0]
+        ):
+            raise OSError("Điểm kéo bị che hoặc nằm ngoài game.")
+        if not self.api.SetCursorPos(x, y) or win.GetCursorPos() != (x, y):
+            raise OSError("Game đang khóa con trỏ. Hãy mở bản đồ M thủ công.")
+
 
 class MouseInput(ctypes.Structure):
     _fields_ = [

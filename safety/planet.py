@@ -1,10 +1,10 @@
 """Read Petit Planet's M screen. Positions are observations, never dead reckoning."""
 
-from dataclasses import dataclass
-
 import cv2 as cv
 import numpy as np
 from PIL import Image
+
+from safety.atlas import MAX_VIEWS, Atlas, check_cancel, compose
 
 
 def normalized(rgb):
@@ -114,65 +114,22 @@ class PlanetLocator:
         return float(x), float(y)
 
 
-@dataclass
-class Atlas:
-    image: Image.Image
-    accepted: int
-    total: int
-
-
-def stitch(shots, cancel=None):
-    """Compose overlapping views. Retain alpha for unknown ground, including holes."""
-    if not shots:
+def stitch(shots, cancel=None, progress=None):
+    """Build a draft in memory. Never modify the user's reference image."""
+    if not len(shots):
         raise ValueError(
             "Chưa tìm thấy ảnh M ổn định. Mở M, giữ nguyên zoom và đứng yên 2 giây."
         )
-    if len(shots) > 32:
-        raise ValueError("Quá 32 góc bản đồ. Chọn một phiên ngắn hơn.")
-    layers = []
+    if len(shots) > MAX_VIEWS:
+        raise ValueError(f"Quá {MAX_VIEWS} góc. Chọn phiên ngắn hơn.")
+    masks = []
     for shot in shots:
-        if cancel and cancel.is_set():
-            raise InterruptedError("Đã hủy quét.")
-        mask = terrain_mask(player(shot))
-        layers.append((shot, mask, features(shot, mask)))
-    poses = {}
-    remaining = set(range(len(layers)))
-    while len(remaining) > len(poses):
-        seed = max(remaining, key=lambda i: len(layers[i][2][0]))
-        remaining.remove(seed)
-        group = {seed: np.eye(3)}
-        queue = [seed]
-        for i in queue:
-            for j in sorted(remaining):
-                if cancel and cancel.is_set():
-                    raise InterruptedError("Đã hủy quét.")
-                matrix = register(layers[j][2], layers[i][2])
-                if matrix is not None:
-                    group[j] = group[i] @ np.vstack([matrix, [0, 0, 1]])
-                    queue.append(j)
-                    remaining.remove(j)
-        if len(group) > len(poses):
-            poses = group
-    if len(layers) > 1 and len(poses) == 1:
-        raise ValueError("Không ghép được. Cần ảnh cùng zoom có nhiều địa hình chung.")
-    corners = np.float64([[165, 55, 1], [810, 55, 1], [165, 430, 1], [810, 430, 1]])
-    points = np.vstack([corners @ mat.T for mat in poses.values()])
-    low = np.floor(points[:, :2].min(axis=0)).astype(int)
-    w, h = (np.ceil(points[:, :2].max(axis=0)).astype(int) - low).tolist()
-    if max(w, h) > 4096:
-        raise ValueError("Bản đồ quá rộng. Thử lại với mức zoom đồng nhất.")
-    canvas = np.zeros((h, w, 4), np.uint8)
-    for i, pose in poses.items():
-        shot, mask, _ = layers[i]
-        matrix = pose[:2].copy()
-        matrix[:, 2] -= low
-        # Always prefer unobstructed terrain over a name tag or pointer.
-        coverage = np.where(mask, 255, terrain_mask(None) // 2).astype(np.uint8)
-        layer = cv.warpAffine(np.dstack([shot, coverage]), matrix, (w, h))
-        valid = layer[:, :, 3] > canvas[:, :, 3]
-        canvas[valid] = layer[valid]
-    canvas[:, :, 3] = np.where(canvas[:, :, 3] >= 127, 255, 0)
-    return Atlas(Image.fromarray(canvas), len(poses), len(layers))
+        check_cancel(cancel)
+        masks.append(terrain_mask(player(shot)))
+    if len(shots) == 1:
+        image = Image.fromarray(np.dstack([shots[0], terrain_mask(None)]))
+        return Atlas(image.crop(image.getbbox()), 1, 1)
+    return compose(shots, masks, cancel, progress)
 
 
 def scan(folders, cancel, progress):
@@ -207,7 +164,9 @@ def scan(folders, cancel, progress):
                 and all(cv.absdiff(old, small).mean() > 7 for old, _ in views)
             ):
                 views.append((small, frame))
-                if len(views) > 32:
-                    raise ValueError("Quá 32 góc. Hãy quét một phiên ngắn hơn.")
+                if len(views) > MAX_VIEWS:
+                    raise ValueError(
+                        f"Quá {MAX_VIEWS} góc. Hãy quét một phiên ngắn hơn."
+                    )
             last = small
     return [frame for _, frame in views]

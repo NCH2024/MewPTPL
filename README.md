@@ -33,13 +33,20 @@ Mặc định ONNX chạy CPU. Tùy chọn CUDA chỉ có tác dụng khi đã c
 
 ### 2. Bản đồ hành tinh M và vùng bảo tồn
 
-Trong Petit Planet, mở bản đồ bằng **M**. Chức năng này dùng ảnh màn hình 16:9, đã thử với ảnh 960 × 540. Không cần model hoặc phiên có nhãn để ghép bản đồ.
+**Quét tự động** dùng chuột trái và có thể gửi phím M một lần, kể cả khi Home ở Dry-Run. Chỉ nút quét riêng trong tab **Vùng cấm** mới bật chức năng này. Không cần ghi mẫu, model hay nhãn hành động. Nên thử lần đầu khi có thể quan sát game và nhấn **F10** ngay.
 
-1. Trong **Vùng cấm → Bản đồ hành tinh · M**, chọn phiên có mở M, bấm **Quét ảnh M trong phiên**. F10 hủy quét. Phần mềm đọc một trong bốn ảnh JPEG và giữ các góc ổn định, tối đa 32 góc. Để tạo phiên riêng, mở M và giữ yên khoảng hai giây ở mỗi góc, giữ nguyên zoom, chừa nhiều phần chồng lấn có đường và công trình dễ phân biệt. Đừng dùng phiên chuyên quét bản đồ để học thao tác.
-2. Nếu muốn thêm từng góc, chọn cửa sổ ở **Ghi**, mở M trước, bấm **Chụp cửa sổ game**, chuyển về game trong 12 giây. Sau khi chụp, bấm **Thêm góc M vừa chụp**. Ứng dụng không tự bấm M.
-3. Kiểm tra bản nháp, đặc biệt đường nối, cầu thang và vùng có nhiều cây giống nhau. Màu xám là vùng chưa có ảnh. Chỉ nhóm ảnh ghép được với nhau mới xuất hiện. Bấm **Dùng bản đồ đã ghép** để thay ảnh tham chiếu khi đã hài lòng. Nếu có vùng hoặc mốc kèm tọa độ, phần mềm chặn thay bản đồ để tránh dùng sai tọa độ.
-4. Chọn **Vẽ vùng chữ nhật** hoặc **Vẽ vùng đa giác**, chọn quyền, đánh dấu trên bản đồ, đặt tên rồi bấm **Lưu lựa chọn**. Chỉnh vùng đệm và bấm **Lưu cấu hình**. Kiểm tra chấm định vị qua **Kiểm tra góc M** ngay sau khi ghép hoặc chụp ảnh M mới rồi bấm **Kiểm tra trên ảnh vừa chụp**.
-5. Đỏ là cấm, vàng chỉ đi qua, xanh lam chỉ tưới và xanh lá được farm. Vùng cấm có ưu tiên cao nhất. Khi không khớp, không có vùng phân loại hoặc có nhiều quyền chồng lấn, kết quả là UNKNOWN. Chấm định vị là ước lượng từ tên và mũi tên cam, có thể sai khi giao diện thay đổi hoặc có vật che.
+1. Đặt game ở chế độ cửa sổ 16:9 từ 960 × 540, để trọn cửa sổ trên màn hình và tránh cửa sổ ghim che game. Dừng ghi, huấn luyện hoặc chạy bot. Trong **Ghi**, chọn cửa sổ **PetitPlanet** hoặc **Petit Planet**. Mở **M** trước để kiểm tra thanh zoom bên trái. Nếu chỉ thấy màn hình chơi có đủ biểu tượng phím, bộ quét sẽ thử mở M một lần.
+2. Vào **Vùng cấm → Bản đồ hành tinh · M**. Chọn **Toàn cảnh rồi zoom tối đa** để lưu ảnh tổng quan riêng và kéo thanh zoom lên trước khi quét. Nếu thanh zoom không hoạt động, hãy đặt zoom thủ công và chọn **Giữ zoom hiện tại**. Nhấn **Quét bản đồ tự động** rồi chuyển về game trong 15 giây. Không dùng chuột hoặc bàn phím trong lúc quét, trừ **F10** để dừng. Bản đồ sẽ được để mở ở góc và mức zoom cuối cùng.
+3. Bộ quét kiểm tra dấu hiệu của M, tìm mép trái và mép trên, kéo luân phiên từng hàng, đợi ba ảnh ổn định rồi mới lưu. Nó đo dịch chuyển địa hình và điều chỉnh bước kéo để các góc chồng lên nhau. Hai lần kéo không đổi ảnh được xem là dấu hiệu tới mép. Mất focus, thay đổi cửa sổ, mất M, lặp góc hoặc không xác nhận được hướng kéo sẽ dừng quét. Giới hạn là 144 góc, 20 bước tìm mỗi mép ban đầu. Nếu bị dừng, thử giảm zoom. **Số góc ghép được không cho biết đã phủ hết đảo.**
+4. Trong **Lần quét hoặc phiên ghi**, chọn **Quét** để ghép lại PNG đã lưu, kể cả lần bị ngắt, hoặc **Ghi** để tìm ảnh M trong phiên JPEG cũ. Bấm **Ghép từ ảnh đã lưu**. Với phiên ghi, ứng dụng đọc mỗi ảnh thứ tư và chọn lúc bản đồ đứng yên. Để bù một góc còn thiếu, mở M ở cùng mức zoom, chừa nhiều địa hình chung với ảnh cũ, bấm **Chụp cửa sổ game**, chuyển về game trong 12 giây rồi chọn **Thêm góc M vừa chụp**. Góc thêm thủ công chỉ nằm trong phiên chỉnh sửa hiện tại.
+5. Phóng to bản nháp để kiểm tra đường, cầu thang, bờ biển và các hàng cây giống nhau. Phần xám chưa có ảnh. Chỉ nhóm ảnh lớn nhất khớp được với nhau mới xuất hiện. Tên nhân vật có thể còn in trên nhiều góc. Chọn **Dùng bản đồ đã ghép** khi đã kiểm tra. Ứng dụng chặn thay bản đồ nếu đã có vùng hoặc mốc kèm tọa độ.
+
+Ảnh tự quét nằm trong `data/safety_profiles/scans/<lần quét>/`. Mỗi lần có các ảnh `tile_*.png` chuẩn hóa 960 × 540 và `scan.json` mô tả hàng, mức zoom và trạng thái. `overview.png` chỉ có ở chế độ tự chỉnh zoom. `draft.png` là kết quả ghép từ các góc tự quét. Các ảnh này nằm ngoài `datasets/`, không sinh `actions.jsonl` và không được đưa vào tập học thao tác. Xem [checklist sau khi quét](CHECKLIST.md).
+
+#### Đánh dấu vùng bảo tồn
+
+1. Chọn **Vẽ vùng chữ nhật** hoặc **Vẽ vùng đa giác**, chọn quyền, đánh dấu trên bản đồ, đặt tên rồi bấm **Lưu lựa chọn**. Chỉnh vùng đệm và bấm **Lưu cấu hình**. Kiểm tra chấm định vị qua **Kiểm tra góc M** ngay sau khi ghép hoặc chụp ảnh M mới rồi bấm **Kiểm tra trên ảnh vừa chụp**.
+2. Đỏ là cấm, vàng chỉ đi qua, xanh lam chỉ tưới và xanh lá được farm. Vùng cấm có ưu tiên cao nhất. Khi không khớp, không có vùng phân loại hoặc có nhiều quyền chồng lấn, kết quả là UNKNOWN. Chấm định vị là ước lượng từ tên và mũi tên cam, có thể sai khi giao diện thay đổi hoặc có vật che.
 
 **Chế độ M chỉ để kiểm tra và Dry-Run.** Các quyền là nhãn trên bản đồ. Bản đồ đã đóng không còn cung cấp tọa độ, nên không dùng vị trí cũ để phát lệnh. Semi-Auto và Full-Auto bị khóa với bản đồ M. Không dùng ảnh M làm minimap.
 
