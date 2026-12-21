@@ -87,6 +87,8 @@ Lưu tệp `datasets/vision_01/train.json` theo cấu trúc dưới đây. Mỗi
 
 Sau khi cài `requirements-train.txt`, chạy `.venv\Scripts\python.exe -m ai.train_objects datasets/vision_01/train.json datasets/vision_01/run2`. Lần đầu torchvision cần tải trọng số MobileNetV3-Small nếu chưa có trong bộ nhớ đệm. Nên bắt đầu với một tập nhỏ vì các đặc trưng được giữ trong RAM. Sau khi có dòng `Verified ONNX`, sao lưu cặp tệp cũ rồi chép cả `objects.onnx` và `objects.json` vào `data/overlay/regions/`. Bắt đầu lại Dry-Run để nạp cặp tệp mới. Khi không có cả hai tệp, ứng dụng dùng ảnh mẫu như trước. Tệp mô hình và ảnh huấn luyện chỉ lưu trên máy.
 
+Để chấm ngoại tuyến khung dự đoán trên lưới 320 × 180 theo ngưỡng IoU ≥ 0,50 (không cần mở game và tự từ chối phiên trong `datasets/holdout/`), chạy `.venv\Scripts\python.exe -m ai.evaluate_regions <annotations.json> <thư_mục_xuất>`. Để học và đối chiếu bộ phân loại biểu tượng cây/hoa nền trong suốt tách biệt khỏi phiên chơi, chạy `.venv\Scripts\python.exe -m ai.plant_icons <thư_mục_từ_điển>`. Xem lộ trình 16 bước và mẫu nhật ký phiên chơi tại [docs/KE_HOACH_HUAN_LUYEN.md](docs/KE_HOACH_HUAN_LUYEN.md).
+
 Lớp nổi là cửa sổ Windows riêng cho phép nhấp xuyên. Khi khởi động, ứng dụng kiểm tra đường chụp MSS bằng ô màu nhỏ. Nếu Windows không cho tách lớp nổi khỏi ảnh đầu vào, tắt **Popup dự đoán trên game** để xem trong Home. Chế độ toàn màn hình độc quyền có thể che lớp nổi.
 
 ### 3. Huấn luyện
