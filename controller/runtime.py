@@ -68,6 +68,11 @@ class Runtime:
             if not self.busy and not self.closed:
                 self.agent.start(self.rec.target, *args)
 
+    def replay(self, session_folder, model_folder, prefs, cuda=False):
+        with self.lock:
+            if not self.busy and not self.closed:
+                self.agent.start_replay(session_folder, model_folder, prefs, cuda)
+
     def train(self, folders, kind, epochs, icons, finetune):
         with self.lock:
             if self.busy or self.closed:

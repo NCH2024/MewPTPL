@@ -49,6 +49,13 @@ class Inference:
         ):
             raise ValueError("Model không tương thích")
         self.pilot = bool(meta.get("pilot", False))
+        self.require_pickup_hud = bool(meta.get("require_pickup_hud", False))
+        self.thresholds = np.full(N, 0.65, dtype=np.float32)
+        if "thresholds" in meta:
+            custom = np.asarray(meta["thresholds"], dtype=np.float32)
+            if custom.shape != (N,) or not np.isfinite(custom).all():
+                raise ValueError("Ngưỡng model không hợp lệ")
+            self.thresholds = custom
         self.enabled = np.asarray(meta["enabled"], dtype=bool)
         if self.enabled.shape != (N,):
             raise ValueError("Số nhãn sai")
@@ -65,6 +72,20 @@ class Inference:
         self.labels = meta.get("icons", [])
         self.icons = session(folder / "icons.onnx", cuda) if self.labels else None
         self.icon = ""
+        self.candidates = ()
+
+    @staticmethod
+    def label_name(column: str) -> str:
+        tap = column.startswith("tap:")
+        key = column[4:] if tap else column
+        pretty = {
+            "mouse_left": "Chuột trái",
+            "mouse_right": "Chuột phải",
+            "tab": "Tab",
+            "shift": "Shift",
+            "space": "Space",
+        }.get(key, key.upper())
+        return f"Nhấn {pretty}" if tap else f"Giữ {pretty}"
 
     def predict(self, rgb, previous, roi=()):
         self.frames.append(preprocess(rgb))
@@ -76,6 +97,7 @@ class Inference:
             p = np.exp(logits - logits.max())
             self.icon = f"{self.labels[int(p.argmax())]} {p.max() / p.sum():.0%}"
         if len(self.frames) < LENGTH:
+            self.candidates = ()
             return Action()
         logits, mouse = self.net.run(
             None,
@@ -91,10 +113,39 @@ class Inference:
         ):
             raise ValueError("Đầu ra ONNX không hợp lệ")
         p = 1 / (1 + np.exp(-np.clip(logits[0], -30, 30)))
-        held, taps = np.split((p >= 0.65) & self.enabled, 2)
+        active_scores = np.where(self.enabled, p, -1.0)
+        top_ids = np.argsort(-active_scores)[:3]
+        self.candidates = tuple(
+            (self.label_name(COLUMNS[int(i)]), float(p[int(i)]))
+            for i in top_ids
+            if active_scores[int(i)] >= 0
+        )
+        held, taps = np.split((p >= self.thresholds) & self.enabled, 2)
         dx, dy = np.rint(np.clip(mouse[0], -1, 1) * SCALE * self.mouse_axes).astype(int)
         return Action(
             frozenset(k for k, v in zip(KEYS, held) if v),
             frozenset(k for k, v in zip(KEYS, taps) if v),
             (int(dx), int(dy)),
         )
+
+    def refine(
+        self,
+        action: Action,
+        boxes=(),
+        scene: str = "Cảnh chơi",
+        has_detector: bool = True,
+    ):
+        """Gate context-dependent predictions without mutating raw ONNX outputs."""
+        if scene != "Cảnh chơi":
+            return Action(), f"Chặn dự đoán ({scene})"
+        if (
+            self.require_pickup_hud
+            and has_detector
+            and "f" in action.taps
+            and not any(b.label == "HUD Nhặt" for b in boxes)
+        ):
+            return (
+                Action(action.held, action.taps - {"f"}, action.mouse),
+                "Lọc nhấn F (chưa thấy HUD Nhặt)",
+            )
+        return action, ""

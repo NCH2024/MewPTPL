@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from overlay.tracking import box_color
+
 
 @dataclass(frozen=True)
 class Frame:
@@ -17,6 +19,8 @@ class Frame:
     fps: float
     ms: float
     ready: bool
+    tracks: tuple = ()
+    context: str = ""
 
 
 def rectangles(boxes, size):
@@ -111,14 +115,16 @@ def draw(frame, size, popup):
     s = ph / 92
     small = font(round(12 * s), True)
     # Draw all outlines first so a later overlapping box cannot cross a label.
+    items = frame.tracks or frame.boxes
     outlines = []
-    for obj, rect in zip(frame.boxes, rectangles(frame.boxes, size)):
-        color = "#FFCF72" if obj.label.startswith("HUD ") else "#5BF3CE"
+    for obj, rect in zip(items, rectangles(items, size)):
+        color = box_color(obj.label)
         pen.rectangle(rect, outline=color, width=2)
         outlines.append((obj, rect, color))
     tags = []
     for obj, (x, y, u, v), color in outlines:
-        label = fit(f"{obj.label}  {obj.score:.2f}", small, min(190, w - 10))
+        name = getattr(obj, "tag", obj.label)
+        label = fit(f"{name}  {obj.score:.2f}", small, min(205, w - 10))
         tw = round(small.getlength(label)) + 12
         th = round(22 * s)
         l = max(0, min(x, w - tw))
@@ -164,15 +170,18 @@ def draw(frame, size, popup):
             font(round(16 * s), True),
             "#F8FAFF",
         )
+        info = frame.reason or frame.safety
+        if frame.context:
+            info = f"{frame.context}   ·   {info}"
         line(
             62,
-            frame.reason or frame.safety,
+            info,
             font(round(12 * s)),
             "#F4C881" if frame.safety != "SAFE" else "#89E5CC",
         )
         line(
             79,
-            f"{len(frame.boxes)} khung   ·   0 lệnh gửi   ·   F10 dừng",
+            f"{len(items)} khung   ·   0 lệnh gửi   ·   F10 dừng",
             font(round(12 * s)),
             "#B4C4D8",
         )

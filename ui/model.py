@@ -5,7 +5,7 @@ import time
 import flet as ft
 
 from ai.dataset import has_labels, is_holdout
-from config.preferences import ALLOWED, MODELS
+from config.preferences import ALLOWED, DATA, MODELS
 from config.settings import ROOT
 from ui.components import button, card, choice, label, note, section
 
@@ -96,11 +96,18 @@ class Model:
                 self.pilot = bool(meta.get("pilot", False))
                 best = min(meta["metrics"], key=lambda row: row["val"])
                 if self.pilot:
-                    self.info.value = (
-                        f"{meta['kind']} · Thử nghiệm · Chỉ Dry-Run\n"
-                        f"F1 khi tự dự đoán liên tiếp · {meta['self_f1']:.3f}\n"
-                        f"F1 khi biết thao tác trước · {best['f1']:.3f}"
-                    )
+                    lines = [
+                        f"{meta['kind']} · Thử nghiệm · Chỉ Dry-Run",
+                        f"F1 khi tự dự đoán liên tiếp · {meta['self_f1']:.3f}",
+                        f"F1 khi biết thao tác trước · {best['f1']:.3f}",
+                    ]
+                    if "tap_f1" in meta:
+                        lines.append(f"F1 bắt đầu nhấn mới · {meta['tap_f1']:.3f}")
+                    if meta.get("require_pickup_hud"):
+                        lines.append("Lọc ngữ cảnh · Yêu cầu HUD Nhặt cho phím F")
+                    if (DATA / "overlay/regions/objects.onnx").is_file():
+                        lines.append("Nhận diện vùng · ONNX vùng đã cài đặt")
+                    self.info.value = "\n".join(lines)
                 else:
                     self.info.value = f"{meta['kind']}  •  F1 {best['f1']:.2f}  •  Camera {best['mae']:.1f}px"
             except (OSError, ValueError, KeyError, TypeError):
@@ -155,6 +162,7 @@ class Model:
         self.models.options = [ft.dropdown.Option(k) for k in self.paths]
         if latest or self.models.value not in self.paths:
             self.models.value = next(iter(self.paths), None)
+        await self.app.home.scan_sessions()
         await self.summary()
 
     async def toggle(self, e):

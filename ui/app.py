@@ -162,6 +162,7 @@ class App:
         fields = (left_width if self.wide else available) - 36
         for menu in (
             self.home.mode,
+            self.home.replay_session,
             self.record.fps,
             self.model.models,
             self.model.kind,
@@ -184,7 +185,8 @@ class App:
         cards = self.tabs[i].controls()
         if self.wide:
             if i == 0:
-                left, right = cards[:1], cards[1:]
+                left = [cards[0], cards[2], *cards[4:]]
+                right = [cards[1], cards[3]]
             elif i == 1:
                 left, right = [cards[0], *cards[2:]], [cards[1]]
             elif i == 2:

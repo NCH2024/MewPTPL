@@ -1,5 +1,9 @@
+import asyncio
+
 import flet as ft
 
+from ai.dataset import is_holdout
+from config.settings import ROOT
 from controller.input_executor import DRY, MODES, SEMI
 from ui.components import RED, button, card, choice, label, note, section
 
@@ -16,6 +20,24 @@ class Home:
         self.note = note()
         self.details = note()
         self.objects = note()
+        self.preview_image = ft.Image(
+            border_radius=14,
+            fit=ft.ImageFit.CONTAIN,
+            visible=False,
+        )
+        self.in_info = note("Chưa có luồng quan sát.")
+        self.ctx_info = note("Cảnh · Công cụ · Mục tiêu sẽ hiển thị tại đây.")
+        self.cand_info = note("Top-3 ứng viên dự đoán và xác suất.")
+        self.rec_info = note()
+        self.perf_info = note()
+        self.replay_sessions = {}
+        self.replay_session = choice("Phiên ghi để quan sát", [])
+        self.replay_btn = button(
+            "Quan sát phát lại",
+            self.launch_replay,
+            ft.Icons.ONDEMAND_VIDEO_ROUNDED,
+            primary=False,
+        )
         self.minimized_for_game = False
         self.overlay = ft.Switch(
             label="Popup dự đoán trên game",
@@ -75,6 +97,48 @@ class Home:
             app.runtime.error = str(err)
         app.sync()
 
+    async def scan_sessions(self):
+        def find():
+            if self.app.preview:
+                return {}
+            return {
+                p.name: p
+                for p in sorted(ROOT.glob("*"), reverse=True)
+                if (p / "actions.jsonl").is_file() and not is_holdout(p)
+            }
+
+        self.replay_sessions = await asyncio.to_thread(find)
+        self.replay_session.options = [
+            ft.dropdown.Option(k) for k in self.replay_sessions
+        ]
+        if self.replay_session.value not in self.replay_sessions:
+            self.replay_session.value = next(iter(self.replay_sessions), None)
+
+    async def launch_replay(self, e):
+        app = self.app
+        if app.runtime.agent.active:
+            await app.stop(e)
+            return
+        if not app.model.selected():
+            app.nav.selected_index = 3
+            await app.render()
+            return
+        if app.preview:
+            return
+        folder = self.replay_sessions.get(self.replay_session.value)
+        if not folder:
+            app.runtime.error = "Chưa có phiên ghi hợp lệ để phát lại."
+            app.sync()
+            return
+        try:
+            app.runtime.error = ""
+            app.runtime.replay(
+                folder, app.model.selected(), app.prefs, app.model.gpu.value
+            )
+        except (ValueError, OSError) as err:
+            app.runtime.error = str(err)
+        app.sync()
+
     def sync(self):
         rt = self.app.runtime
         status = rt.agent.status
@@ -93,7 +157,47 @@ class Home:
         self.hint.visible = self.mode.value == DRY and self.overlay.value
         self.objects.value = status.objects
         self.objects.visible = bool(status.objects)
-        self.start.disabled = rt.busy and not busy
+        if status.preview:
+            self.preview_image.src_base64 = status.preview
+            self.preview_image.visible = True
+        elif not busy:
+            self.preview_image.visible = False
+        self.in_info.value = (
+            f"Đầu vào · {status.input_info}"
+            if status.input_info
+            else "Đầu vào · Chưa chạy luồng quan sát hoặc phát lại."
+        )
+        self.ctx_info.value = (
+            f"Ngữ cảnh · {status.context}"
+            if status.context
+            else "Ngữ cảnh · Chưa xác định cảnh / công cụ / mục tiêu."
+        )
+        self.cand_info.value = (
+            f"Ứng viên · {status.candidates}"
+            if status.candidates
+            else "Ứng viên · Chờ đủ 8 khung hình."
+        )
+        self.rec_info.value = status.recorded
+        self.rec_info.visible = bool(status.recorded)
+        self.perf_info.value = (
+            f"Hiệu năng · {status.performance}" if status.performance else ""
+        )
+        self.perf_info.visible = bool(status.performance)
+        self.replay_session.disabled = rt.busy or not self.replay_sessions
+        self.replay_btn.disabled = self.app.preview or (
+            rt.busy and not status.replaying
+        )
+        self.replay_btn.text = (
+            "Dừng quan sát"
+            if busy and status.replaying
+            else "Quan sát phát lại"
+        )
+        self.replay_btn.icon = (
+            ft.Icons.STOP_ROUNDED
+            if busy and status.replaying
+            else ft.Icons.ONDEMAND_VIDEO_ROUNDED
+        )
+        self.start.disabled = (rt.busy and not busy) or status.replaying
         self.start.text = (
             "Dừng bot"
             if busy
@@ -141,13 +245,34 @@ class Home:
                 section("Trạng thái", ft.Icons.INSIGHTS, ft.Colors.PRIMARY),
                 self.message,
                 self.details,
-                self.objects,
                 self.prediction,
                 self.sent,
                 ft.Divider(height=1),
                 self.safety,
             ),
+            card(
+                section(
+                    "Nhận diện trực tiếp",
+                    ft.Icons.CENTER_FOCUS_STRONG_ROUNDED,
+                    ft.Colors.PRIMARY,
+                ),
+                self.preview_image,
+                self.in_info,
+                self.objects,
+                self.ctx_info,
+                self.cand_info,
+                self.rec_info,
+                self.perf_info,
+            ),
             card(self.mode, self.note, self.overlay, self.boxes, self.hint),
+            card(
+                label("Quan sát ngoại tuyến (không cần mở game)"),
+                note(
+                    "Phát lại phiên đã ghi qua bộ phát hiện vùng, theo dõi mã đối tượng và mô hình hành vi. 0 lệnh gửi."
+                ),
+                self.replay_session,
+                self.replay_btn,
+            ),
             self.start,
             self.kill,
         ]

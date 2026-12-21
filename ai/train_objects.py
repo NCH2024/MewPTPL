@@ -30,11 +30,11 @@ class Regions(nn.Module):
         self.body = base[:9].requires_grad_(False)
         self.head = nn.Sequential(
             nn.BatchNorm2d(16 + 24 + 40 + 48),
-            nn.Conv2d(128, 48, 1, bias=False),
-            nn.BatchNorm2d(48),
+            nn.Conv2d(128, 64, 3, padding=1, bias=False),
+            nn.BatchNorm2d(64),
             nn.SiLU(),
             nn.Dropout2d(0.12),
-            nn.Conv2d(48, 32, 3, padding=1, bias=False),
+            nn.Conv2d(64, 32, 3, padding=1, bias=False),
             nn.BatchNorm2d(32),
             nn.SiLU(),
             nn.Conv2d(32, classes, 1),
@@ -59,26 +59,53 @@ class Regions(nn.Module):
         return self.head(self.encode(frames)).sigmoid()
 
 
-def example(image, boxes, count, augment):
-    zoom = random.uniform(0.78, 1.24) if augment else 1
-    dx, dy = (random.uniform(-0.08, 0.08) for _ in range(2)) if augment else (0, 0)
-    left, top = (1 - zoom) / 2 + dx, (1 - zoom) / 2 + dy
+def example(image, boxes, count, augment, partner=None):
+    if augment and partner is not None:
+        other_img, other_boxes = partner
+        h1, w1 = image.shape[:2]
+        hw, hh = w1 // 2, h1 // 2
+        # Neutral ambient canvas avoids teaching unlabeled background objects as negatives.
+        ambient = np.rint(image.mean(axis=(0, 1), keepdims=True)).astype(np.uint8)
+        canvas = np.broadcast_to(ambient, image.shape).copy()
+        y0 = (h1 - hh) // 2
+        canvas[y0 : y0 + hh, :hw] = cv.resize(
+            image, (hw, hh), interpolation=cv.INTER_AREA
+        )
+        canvas[y0 : y0 + hh, hw : 2 * hw] = cv.resize(
+            other_img, (hw, hh), interpolation=cv.INTER_AREA
+        )
+        merged = [
+            [k, x * 0.5, 45 + y * 0.5, u * 0.5, 45 + v * 0.5]
+            for k, x, y, u, v in boxes
+        ] + [
+            [k, 160 + x * 0.5, 45 + y * 0.5, 160 + u * 0.5, 45 + v * 0.5]
+            for k, x, y, u, v in other_boxes
+        ]
+        image, boxes = canvas, merged
+    zoom = random.uniform(0.70, 1.25) if augment else 1.0
+    aspect = random.uniform(0.92, 1.08) if augment else 1.0
+    zx, zy = zoom * aspect, zoom / aspect
+    dx = random.uniform(-0.18, 0.18) if augment else 0.0
+    dy = random.uniform(-0.10, 0.10) if augment else 0.0
+    left, top = (1 - zx) / 2 + dx, (1 - zy) / 2 + dy
     h, w = image.shape[:2]
     mat = np.float32(
-        [[WIDTH * zoom / w, 0, left * WIDTH], [0, HEIGHT * zoom / h, top * HEIGHT]]
+        [[WIDTH * zx / w, 0, left * WIDTH], [0, HEIGHT * zy / h, top * HEIGHT]]
     )
     img = cv.warpAffine(image, mat, (WIDTH, HEIGHT), borderMode=cv.BORDER_REPLICATE)
     target = np.zeros((count, HEIGHT // 8, WIDTH // 8), np.float32)
+    gw, gh = WIDTH // 8, HEIGHT // 8
     for k, x, y, u, v in boxes:
         if not (0 <= k < count and 0 <= x < u <= 320 and 0 <= y < v <= 180):
             raise ValueError("Invalid training box")
-        x, u = np.rint(((np.array([x, u]) / 320) * zoom + left) * (WIDTH // 8)).astype(
-            int
-        )
-        y, v = np.rint(((np.array([y, v]) / 180) * zoom + top) * (HEIGHT // 8)).astype(
-            int
-        )
-        target[k, max(0, y) : max(v, 0), max(0, x) : max(u, 0)] = 1
+        fx, fu = ((np.array([x, u]) / 320) * zx + left) * gw
+        fy, fv = ((np.array([y, v]) / 180) * zy + top) * gh
+        if fu <= 0 or fv <= 0 or fx >= gw or fy >= gh:
+            continue
+        ix, iu = max(0, int(np.floor(fx))), min(gw, int(np.ceil(fu)))
+        iy, iv = max(0, int(np.floor(fy))), min(gh, int(np.ceil(fv)))
+        if ix < iu and iy < iv:
+            target[k, iy:iv, ix:iu] = 1
     if augment and random.random() < 0.5:
         img = img[:, ::-1]
         target = target[:, :, ::-1].copy()
@@ -127,7 +154,15 @@ def train(annotations, out, epochs=16, copies=7):
             for i in range(0, len(items), 12):
                 xs, ys = zip(
                     *(
-                        example(img, b, len(labels), rep != 0)
+                        example(
+                            img,
+                            b,
+                            len(labels),
+                            rep != 0,
+                            random.choice(items)
+                            if rep != 0 and random.random() < 0.24
+                            else None,
+                        )
                         for img, b in items[i : i + 12]
                     )
                 )
@@ -146,7 +181,10 @@ def train(annotations, out, epochs=16, copies=7):
         .clamp(2, 10)
     )
     print("Encoded", feats.shape, weights, flush=True)
-    opt = torch.optim.AdamW(net.head.parameters(), lr=0.004)
+    opt = torch.optim.AdamW(net.head.parameters(), lr=0.004, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=4e-4)
+    best_loss = float("inf")
+    best_head = None
     net.head.train()
     for epoch in range(epochs):
         loss_sum = 0.0
@@ -168,9 +206,16 @@ def train(annotations, out, epochs=16, copies=7):
             loss.backward()
             opt.step()
             loss_sum += loss.item() * len(ids)
-        print(epoch + 1, loss_sum / len(feats), flush=True)
+        sched.step()
+        avg_loss = loss_sum / len(feats)
+        print(epoch + 1, avg_loss, flush=True)
+        if avg_loss < best_loss:
+            best_loss = avg_loss
+            best_head = {k: v.detach().clone() for k, v in net.head.state_dict().items()}
         if epoch + 1 in (6, 10, epochs):
             torch.save(net.head.state_dict(), out / f"head-{epoch + 1}.pt")
+    if best_head is not None:
+        net.head.load_state_dict(best_head)
     export(net, labels, out, x[:1])
 
 

@@ -45,7 +45,7 @@ def suppress(boxes):
     for item in sorted(boxes, key=lambda b: -b.score):
         if all(overlap(item.bounds, other.bounds) < 0.48 for other in kept):
             kept.append(item)
-        if len(kept) >= 10:
+        if len(kept) >= 12:
             break
     return tuple(kept)
 
@@ -56,37 +56,42 @@ def decode_regions(labels, maps):
         raise ValueError("Đầu ra nhận diện không hợp lệ")
     found = []
     for label, mask in zip(labels, maps):
-        # Adjacent trunks often touch at the edges of the coarse training boxes.
-        # Find their cores first, then restore a margin on each side.
+        # Adjacent trunks or characters can touch at coarse grid resolution.
+        # Split wide merged blobs at their high-confidence cores first.
         trunk = label == "Thân cây"
+        person = label == "Nhân vật"
         cutoff = 0.91 if label == "Luống hoa" else 0.80
         binary = (mask >= cutoff).astype(np.uint8)
-        if trunk:
+        wide = np.zeros_like(binary, dtype=bool)
+        if trunk or person:
             _, groups, sizes, _ = cv.connectedComponentsWithStats(
                 binary, connectivity=4
             )
-            wide = sizes[:, cv.CC_STAT_WIDTH][groups] >= 11
-            binary[wide & (mask < 0.985)] = 0
+            span = 11
+            core = 0.985 if trunk else 0.975
+            wide = sizes[:, cv.CC_STAT_WIDTH][groups] >= span
+            binary[wide & (mask < core)] = 0
         _, ids, stats, _ = cv.connectedComponentsWithStats(binary, connectivity=4)
         candidates = []
         for index, (x, y, w, h, n) in enumerate(stats[1:].tolist(), 1):
-            if n < 7 or w < 2 or h < 3 or n < 0.36 * w * h:
+            min_area = 6 if trunk else 7
+            if n < min_area or w < 2 or h < 3 or n < 0.36 * w * h:
                 continue
             component = ids == index
             values = mask[component]
-            peak = values.max()
-            if peak < 0.975:
+            peak = float(values.max())
+            if peak < 0.972:
                 continue
-            if label == "Nhân vật":
-                if h < 5 or w > 15 or w > h or n < 14:
+            if person:
+                if h < 4 or w > 22 or w > 1.25 * h or n < 10 or peak < 0.975:
                     continue
             elif label == "Luống hoa":
-                if n < 18 or w < 5 or y + h < 9 or peak < 0.998:
+                if n < 18 or w < 5 or y + h < 9 or peak < 0.997:
                     continue
             elif label in ("Tre", "Xương rồng"):
                 if h < 9 or w > 0.8 * h or peak < 0.999:
                     continue
-            elif trunk and (h < 4 or w > 1.3 * h or w > 16 or y >= 25):
+            elif trunk and (h < 3 or w > 1.3 * h or w > 16 or y >= 26):
                 continue
             pad = 1 if trunk and (wide[component].any() or w <= 5) else 0
             bounds = (
@@ -95,11 +100,26 @@ def decode_regions(labels, maps):
                 min(56, x + w + pad) / 56,
                 min(32, y + h + pad) / 32,
             )
-            candidates.append((n, Box(label, bounds, float(values.mean()))))
-        if label == "Nhân vật" and candidates:
-            found.append(max(candidates, key=lambda pair: pair[0] * pair[1].score)[1])
+            candidates.append((n, h, peak, Box(label, bounds, float(values.mean()))))
+        if person and candidates:
+            ranked = sorted(
+                candidates, key=lambda item: item[0] * item[3].score, reverse=True
+            )
+            best_n, best_h, _, best_box = ranked[0]
+            kept_people = [best_box]
+            for n, h, peak, box in ranked[1:]:
+                if (
+                    h >= max(5, 0.60 * best_h)
+                    and n >= max(11, 0.35 * best_n)
+                    and peak >= 0.982
+                    and all(overlap(box.bounds, p.bounds) < 0.35 for p in kept_people)
+                ):
+                    kept_people.append(box)
+                if len(kept_people) >= 5:
+                    break
+            found.extend(kept_people)
         else:
-            found.extend(box for _, box in candidates)
+            found.extend(item[3] for item in candidates)
     return sorted(found, key=lambda b: -b.score)
 
 
@@ -255,4 +275,4 @@ class Detector:
             if b.label not in seen:
                 other.append(b)
                 seen.add(b.label)
-        return tuple((important + objects + list(extras) + other)[:10])
+        return tuple((important + objects + list(extras) + other)[:12])

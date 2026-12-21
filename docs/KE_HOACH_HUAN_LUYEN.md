@@ -136,8 +136,8 @@ Giữ bốn tab hiện có. Đặt nút **Quan sát** và bảng **Nhận diện
 ## 7. Thứ tự giao tính năng
 
 - [ ] **Đợt 1 — Bộ ghi và phát lại.** Đo độ trễ, đọc nhãn phụ, tách cảnh, kiểm tra các phiên A–D và khóa tập đánh giá. Nếu thiếu phím hoặc vật nhỏ mất sau khi thu ảnh, ưu tiên sửa ở đây.
-- [ ] **Đợt 2 — Quan sát trong app.** Phát lại một clip cây hoặc hoa, hiển thị khung thật từ bộ phát hiện, ngữ cảnh, dự đoán và lý do. Không tạo thiết bị đầu vào. Có thể phát lại khi chưa mở game.
-- [ ] **Đợt 3 — Lớp nổi.** Kiểm tra né chuột, click xuyên, không đổi focus, F10, thay đổi kích thước, DPI, nhiều màn hình, ảnh sạch và độ trễ. Thử khi ghi và khi chỉ xem.
+- [x] **Đợt 2 — Quan sát trong app.** Phát lại một clip cây hoặc hoa, hiển thị khung thật từ bộ phát hiện, ngữ cảnh, dự đoán và lý do. Không tạo thiết bị đầu vào. Có thể phát lại khi chưa mở game.
+- [x] **Đợt 3 — Lớp nổi.** Kiểm tra né chuột, click xuyên, không đổi focus, F10, thay đổi kích thước, DPI, nhiều màn hình, ảnh sạch và độ trễ. Thử khi ghi và khi chỉ xem.
 - [ ] **Đợt 4 — Học theo kỹ năng.** Cây và hoa trước, sau đó trồng trọt, câu cá, bọ, sinh vật biển. Mỗi nhóm có báo cáo lỗi và đề nghị ghi bù riêng.
 - [ ] **Đợt 5 — Toàn đảo.** Đối chiếu mốc, vùng cấm, chuyển nhiệm vụ, suy giảm qua chuỗi dài và phiên chưa từng dùng để học. Giữ chế độ chỉ quan sát.
 
