@@ -142,3 +142,5 @@ Giữ bốn tab hiện có. Đặt nút **Quan sát** và bảng **Nhận diện
 - [ ] **Đợt 5 — Toàn đảo.** Đối chiếu mốc, vùng cấm, chuyển nhiệm vụ, suy giảm qua chuỗi dài và phiên chưa từng dùng để học. Giữ chế độ chỉ quan sát.
 
 **Tiêu chí nghiệm thu chung** gồm không có lệnh do luồng quan sát phát ra, không có nét vẽ trong ảnh đầu vào đã kiểm tra, mất focus thì ẩn, F10 dừng, dự đoán truy được về đúng khung và không tự thay đổi vùng cấm. Không dùng điểm trung bình cao để bỏ qua lỗi vùng cấm hoặc sai lệch dữ liệu.
+
+Xem tổng hợp toàn bộ vấn đề phát sinh từ Vòng 01 đến Vòng 03 và các thông số kỹ thuật cần khắc phục trước khi vào Vòng 04+ tại [VAN_DE_NHAN_DIEN_V1_V3.txt](VAN_DE_NHAN_DIEN_V1_V3.txt).

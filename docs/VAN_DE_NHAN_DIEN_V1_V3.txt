@@ -1,0 +1,217 @@
+================================================================================
+MEWPTPL — TỔNG HỢP VẤN ĐỀ PHÁT SINH VÀ THÔNG SỐ CẦN KHẮC PHỤC (VÒNG 01 → VÒNG 03)
+Ngày cập nhật: 22/12/2026
+Phạm vi: Đánh giá toàn bộ quá trình thu thập dữ liệu, huấn luyện nhận diện vùng
+         (Vision 01 → Vòng 03A), từ điển biểu tượng (Vòng 02) và dự đoán hành vi
+         theo ngữ cảnh (Vòng 01 → Vòng 03B).
+Mục đích: Làm cơ sở đánh giá các vòng hiện tại và khắc phục dứt điểm trước khi
+          bước vào Vòng 04+ (học chuyên biệt từng kỹ năng và phối hợp toàn đảo).
+================================================================================
+
+I. BẢNG ĐỐI CHIẾU SỐ LIỆU THỰC TẾ TỪ VÒNG 01 ĐẾN VÒNG 03
+--------------------------------------------------------------------------------
+1. Nhận diện vật thể / vùng ONNX (IoU ≥ 0,50, ghép 1–1 trên lưới 320 × 180):
+   - Tập 28 ảnh không thao tác (7 phiên độc lập, 87 khung tham chiếu):
+     * Vòng 02 (76 ảnh train) : Đúng 46 | Thừa 14 | Sót 41 | Prec 76,7% | Rec 52,9% | F1 62,6%
+       (Nhân vật F1 80,0% ; Thân cây Rec 28,6% / F1 42,1% ; Luống hoa F1 59,3%)
+     * Vòng 03 (100 ảnh train): Đúng 51 | Thừa 10 | Sót 36 | Prec 83,6% | Rec 58,6% | F1 68,9%
+       (Nhân vật F1 87,7% ; Thân cây Rec 32,1% / F1 47,4% ; Luống hoa F1 64,2%)
+   - Tập 20 ảnh đối chiếu cũ (vision_01/check.json, 76 khung tham chiếu):
+     * Vision 01 / Vòng 02    : Đúng 40 | Thừa 16 | Sót 36 | Prec 71,4% | Rec 52,6% | F1 60,6%
+     * Vòng 03                : Đúng 36 | Thừa 19 | Sót 40 | Prec 65,5% | Rec 47,4% | F1 55,0%
+       (Luống hoa tăng F1 59,3% → 69,6%, nhưng Thân cây giảm 18/42 → 13/42)
+   - Tập 14 khung video ngoài (Wony Lee Facebook Reel, 353 × 159, 47 khung):
+     * Vòng 02                : Đúng  1 | Thừa 14 | Sót 46 | Prec  6,7% | Rec  2,1% | F1  3,2%
+     * Vòng 03                : Đúng  3 | Thừa 11 | Sót 44 | Prec 21,4% | Rec  6,4% | F1  9,8%
+   - Tốc độ nhận diện vùng CPU (ảnh 960 × 540):
+     * Khớp mẫu OpenCV ban đầu: P50 34,9 ms
+     * Vision 01 ONNX         : P50 25,2 ms
+     * Vòng 03 ONNX           : P50 15,6 ms | P95 17,9 ms
+
+2. Từ điển và phân loại biểu tượng cây / hoa tách nền (Vòng 02):
+   - Quy mô: 113 mục từ Miracle Parade, 112 ảnh đối chiếu từ Tooltip.GG (thiếu mã 50232).
+   - Kết quả hồi quy ridge trên ảnh RGBA nền trong suốt:
+     * Kích thước 192 px: 109/112 (97,3%) — Cây 13/13, Bụi 6/6, Hoa 90/93
+     * Kích thước  16 px: 108/112 (96,4%) — Cây 12/13, Bụi 6/6, Hoa 90/93
+   - Giới hạn: Chỉ áp dụng cho icon 2D tách nền; chưa nhận diện trực tiếp cây/hoa 3D ngoài cảnh.
+
+3. Dự đoán hành vi & thời điểm nhấn phím (3.328 chuỗi xác thực phiên 14:35:09):
+   - Vòng 01 (20261221_R01_DryRun):
+     * F1 tự dự đoán gộp: 42,4% | F1 giữ phím: 47,2% | F1 nhấn mới (taps): 4,8% (17/291, thừa 399)
+     * Nhấn F (tap:f)   : Đúng 15 | Thừa 272 | Sót 50 | F1  8,5%
+     * Nhấn chuột trái  : Đúng  0 | Thừa   0 | Sót 43 | F1  0,0%
+     * Sai số chuột MAE : 1,19 px (trên khung di chuyển ≥ 3 px: MAE 3,95 px, đúng chiều 38,2%)
+     * Độ trễ CPU       : P50 38,7 ms | P95 42,9 ms
+   - Vòng 02 (Lọc ngữ cảnh HUD Nhặt trên R01):
+     * F1 tự dự đoán gộp: 43,7% | F1 giữ phím: 47,2% | F1 nhấn mới (taps): 6,6%
+     * Nhấn F (tap:f)   : Đúng 15 | Thừa  81 | Sót 50 | F1 18,6%
+   - Vòng 03 (20261222_R03_DryRun — hiệu chỉnh ngưỡng + lọc HUD Nhặt):
+     * F1 tự dự đoán gộp: 47,3% | F1 giữ phím: 49,7% | F1 nhấn mới (taps): 6,6%
+     * Nhấn F (tap:f)   : Đúng 12 | Thừa  63 | Sót 53 | F1 17,1% (giảm nhấn thừa 272 → 63)
+     * Nhấn chuột trái  : Đúng  0 | Thừa   0 | Sót 43 | F1  0,0%
+     * Phím phụ A / S / Chuột phải: F1 0,0% (thiên lệch mạnh sang giữ W và giữ chuột trái)
+     * Sai số chuột MAE : 1,24 px (đúng chiều 30,1%)
+     * Độ trễ CPU       : P50 20,4 ms | P95 24,1 ms
+
+
+II. CHI TIẾT 8 VẤN ĐỀ PHÁT SINH VÀ THÔNG SỐ CẦN KHẮC PHỤC TRƯỚC VÒNG 04+
+--------------------------------------------------------------------------------
+
+[VĐ-01] Đồng bộ thời gian, hao hụt thao tác cực ngắn (< 100 ms) và mờ chi tiết vật nhỏ
+- Hiện trạng & vấn đề phát sinh:
+  1. 9 phiên đầu (18.373 ảnh) và phiên 17:40:18 (889 ảnh) mất toàn bộ sự kiện phím/nút chuột.
+  2. Đặt tốc độ 10 FPS nhưng thực tế chỉ đạt ~9,15 FPS (khoảng cách khung P50 = 109,3 ms,
+     P95 = 111,1 ms; tuổi sự kiện tới dòng log P50 = 55,8 ms, P95 = 103,7 ms).
+  3. 99/628 cặp nhấn–nhả kéo dài dưới 100 ms; riêng phiên câu cá (17:56:59) có 58/94 cặp < 100 ms
+     nên nếu chỉ học từ trạng thái giữ phím (keys) theo ảnh sẽ mất hơn 60% thao tác câu cá.
+  4. Bộ ghi đọc trạng thái phím trước khi chụp ảnh (sample trước grab), chưa lưu mốc thời gian
+     chụp xong ảnh riêng và thu mọi ảnh về JPEG 960 × 540 (quality 82) làm nhòe phao câu, côn trùng.
+- Thông số & giải pháp cần khắc phục:
+  * Ghi thêm dấu thời gian t_grab_ms ngay sau grab() để kiểm soát độ trễ chụp P95 ≤ 35 ms.
+  * Bắt buộc kiểm tra bộ đếm key_frames > 0 sau 10 giây đầu khi ghi phiên có thao tác.
+  * Khi phát sinh sự kiện tương tác hoặc ghi kỹ năng câu cá/bắt bọ, lưu kèm ảnh cắt vùng tâm
+    (crop 320 × 240 từ khung gốc chưa thu nhỏ, PNG hoặc JPEG quality ≥ 92) hoặc nâng tốc độ ghi
+    thử nghiệm lên 15 FPS cho pha phản ứng nhanh.
+  * Mức nghiệm thu: 0% phiên mới thiếu nhãn phím; P95 độ lệch ảnh–sự kiện ≤ 60 ms.
+
+[VĐ-02] Tỷ lệ bỏ sót cao ở lớp "Thân cây" (cây ở xa, hàng cây sát nhau) và dao động giữa các tập
+- Hiện trạng & vấn đề phát sinh:
+  1. Trên tập độc lập noinput, Recall của Thân cây mới đạt 32,1% (bỏ sót 19/28 thân cây, chủ yếu
+     là thân cây nhỏ ở xa có kích thước < 22 × 35 px trên lưới 320 × 180).
+  2. Trên tập existing (check.json), F1 Thân cây giảm từ 52,2% (18/42) xuống 37,7% (13/42, thừa 14)
+     khi nâng từ 76 lên 100 ảnh học do các thân cây trung cảnh đứng sát nhau bị dính dải hoặc
+     cắt lệch ngưỡng IoU ≥ 0,50.
+- Nguyên nhân gốc:
+  * Đầu ra Regions hiện ở lưới 56 × 32 (stride 8 trên 448 × 256). Mỗi ô tương ứng 5,7 × 5,6 px
+    trên 320 × 180 nên thân cây ở xa chỉ rộng 2–3 ô (diện tích ~6 ô), sát ngưỡng lọc min_area = 6
+    và dễ bị xóa khi tách cụm rộng (wide ≥ 11, core = 0,985).
+  * Huấn luyện bằng mặt nạ hộp chữ nhật đặc (dense box mask) khiến vùng giữa hai thân cây cạnh
+    nhau cũng có xác suất cao, làm connectedComponents gộp nhiều cây thành một khung hoặc tách hụt.
+- Thông số & giải pháp cần khắc phục:
+  * Nâng độ phân giải đầu ra nhánh phát hiện lên stride 4 (lưới 112 × 64 trên 448 × 256 hoặc
+    đầu vào 512 × 288).
+  * Thay mặt nạ nhị phân đơn thuần bằng đầu ra 2 nhánh: bản đồ đỉnh tâm vật thể (center Gaussian
+    heatmap) + hồi quy kích thước khung (width, height) để tách từng thân cây sát nhau bằng cực đại
+    cục bộ (local maxima + NMS) thay vì cắt ngưỡng thủ công.
+  * Bổ sung 60–80 ảnh hàng cây dày, thân cây xa và góc nhìn chéo từ phiên huấn luyện.
+  * Mức nghiệm thu: Thân cây Recall ≥ 65%, Precision ≥ 75%, F1 ≥ 70% trên tập kiểm tra độc lập;
+    độ trễ nhận diện CPU P95 ≤ 30 ms.
+
+[VĐ-03] Kém khái quát trên cảnh ngoại lai, nhiều nhân vật, trang phục lạ và tỉ lệ khung hình khác
+- Hiện trạng & vấn đề phát sinh:
+  * Trên 14 khung video Wony Lee (353 × 159, tỉ lệ ~20:9), Vòng 03 đã tăng gấp 3 số vùng đúng so
+    với Vòng 02 (1/47 → 3/47, F1 3,2% → 9,8%, giảm báo nhầm 14 → 11) nhưng vẫn sót 32/35 nhân vật
+    cùng toàn bộ cây và hoa nhỏ ở xa.
+- Nguyên nhân gốc:
+  1. Toàn bộ 100 ảnh học chỉ có 1 nhân vật người chơi PC (tóc sáng, đứng gần tâm màn hình 16:9),
+     thiếu mẫu NPC/người chơi khác trang phục, cảnh trong nhà và sân khấu đông người.
+  2. Phép cv.resize trực tiếp về 448 × 256 (16:9) làm bẹp ngang khung hình 20:9 của điện thoại,
+     kèm giao diện nút cảm ứng che phủ cảnh.
+  3. Quy tắc lọc nhân vật phụ (h ≥ 0,60 × best_h, peak ≥ 0,982) còn khắt khe với nhân vật đứng xa.
+- Thông số & giải pháp cần khắc phục:
+  * Chuyển tiền xử lý trong train_objects.py và RegionModel.detect sang co ảnh giữ nguyên tỉ lệ
+    kèm viền đệm trung tính (letterbox padding về 448 × 256, lưu phép đổi tọa độ ngược).
+  * Thu thêm ảnh có NPC/hàng xóm trên đảo, cảnh trong nhà và góc camera xa vào tập train.
+  * Sau khi có nhánh center + box regression (VĐ-02), hạ ngưỡng peak nhân vật phụ xuống 0,85
+    kết hợp NMS IoU < 0,45.
+  * Mức nghiệm thu: Nhân vật F1 ≥ 88% trên phiên PC tuyến mới; F1 ≥ 45% nếu đánh giá trên video ngoài.
+
+[VĐ-04] Thiếu mẫu kiểm thử cho Tre / Xương rồng và thiếu lớp ONNX cho vật rơi, cá, bọ, sinh vật biển
+- Hiện trạng & vấn đề phát sinh:
+  1. Cả 3 tập đánh giá hiện tại (noinput 28 ảnh, check 20 ảnh, reel 14 ảnh) đều có 0 mẫu dương
+     cho "Tre" và "Xương rồng" (TP = 0, FP = 0, FN = 0 → chưa đo được Recall/F1 thực tế).
+  2. Các lớp quyết định thao tác ở Vòng 04+ gồm "Khúc gỗ", "Mảnh gỗ", "Trái rơi", "Bóng cá",
+     "Phao câu", "Côn trùng", "Sinh vật biển" chưa nằm trong mô hình vùng ONNX (hiện mới khớp mẫu
+     tĩnh OpenCV trong data/overlay/).
+- Thông số & giải pháp cần khắc phục:
+  * Lập bộ kiểm tra bổ sung có ít nhất 15–20 ảnh chứa Tre và Xương rồng từ phiên ngoài tập train.
+  * Mở rộng nhãn ONNX (hoặc thêm mô hình vùng chi tiết quanh nhân vật) cho 4 nhóm ưu tiên Đợt 4:
+    Khúc gỗ, Mảnh gỗ, Trái rơi và trạng thái luống hoa (cần tưới / đã tưới / thu hoạch được).
+  * Ngưỡng dữ liệu tối thiểu: Mỗi lớp mới cần ≥ 30 ảnh huấn luyện và ≥ 15 ảnh kiểm thử độc lập
+    trước khi đưa vào học điều khiển.
+
+[VĐ-05] Khoảng cách giữa Từ điển biểu tượng 2D (113 mục) và nhận diện cây/hoa 3D ngoài cảnh chơi
+- Hiện trạng & vấn đề phát sinh:
+  * Bộ phân loại plant_icons.py đạt 97,3% (192 px) và 96,4% (16 px) trên icon RGBA nền trong suốt,
+    nhưng không khớp trực tiếp được lên cây/hoa 3D ngoài đồng (thay đổi góc nhìn, bóng đổ, ánh sáng
+    ngày/đêm, bị nhân vật che). Nguồn ảnh hiện lấy từ cộng đồng (Miracle Parade, Tooltip.GG),
+    chưa có gói ảnh chính thức đầy đủ từ HoYoverse và mục Bụi Cây 50232 thiếu ảnh đối chiếu.
+- Thông số & giải pháp cần khắc phục:
+  * Giới hạn phạm vi dùng icons.npz cho các vùng giao diện 2D (túi đồ, ô chọn hạt giống, bảng vật phẩm).
+  * Ngoài cảnh 3D, gom nhãn theo nhóm hành động thực tế (Cây chặt được, Tre, Luống hoa cần tưới,
+    Luống hoa thu hoạch được, Vật rơi nhặt được) và kết hợp đọc gợi ý HUD khi nhân vật tiếp cận,
+    không ép phân loại 113 loài trực tiếp từ ảnh toàn cảnh.
+
+[VĐ-06] Mù thời điểm bắt đầu nhấn phím (tap:mouse_left = 0%, tap:f F1 = 17,1%) và lệch chiều camera
+- Hiện trạng & vấn đề phát sinh:
+  1. Dù F1 tự dự đoán gộp tăng từ 42,4% (Vòng 1) → 43,7% (Vòng 2) → 47,3% (Vòng 3) và nhấn F thừa
+     giảm mạnh từ 272 → 81 → 63 lượt, tổng F1 bắt đầu nhấn mới (taps) mới đạt 6,6% (12/291 lượt).
+  2. Chưa dự đoán đúng lần bắt đầu nhấn chuột trái nào (tap:mouse_left = 0/43, F1 = 0%) qua cả
+     3 vòng; các phím phụ A (0/66), S (0/24), chuột phải (0/15) đều có F1 = 0%.
+  3. Mô hình thiên lệch sang giữ W (dự đoán 2.029 khung so với 1.159 khung thật ở ngưỡng 0,515).
+  4. Hướng rê chuột trên các khung có dịch chuyển ≥ 3 px mới đúng chiều 30,1%–38,2%.
+- Nguyên nhân gốc:
+  * Policy thu toàn màn hình 960 × 540 về 224 × 224 rồi gộp trung bình toàn cục (avgpool 576 chiều),
+    làm mất tín hiệu cục bộ (nút F Nhặt, biểu tượng công cụ, khoảng cách chân nhân vật tới gốc cây,
+    hiệu ứng nhát chặt vừa trúng).
+  * Mất cân bằng mẫu nghiêm trọng giữa hàng nghìn khung giữ W khi chạy với khoảnh khắc 1 khung
+    bắt đầu nhấn phím hoặc đổi hướng.
+- Thông số & giải pháp cần khắc phục:
+  * Đưa vector trạng thái có cấu trúc từ Detector + Tracker vào GRU: trạng thái HUD Nhặt, mã công cụ
+    hiện tại, độ lệch tâm (dx, dy) và kích thước mục tiêu gần nhất, cùng hiệu số đặc trưng liên tiếp
+    (feat[t] - feat[t-1]).
+  * Tách riêng đầu dự đoán bắt đầu nhấn (onset head dùng Focal Loss γ = 2,0, đánh giá kèm cửa sổ
+    dung sai ±1 khung ~100 ms) khỏi đầu giữ phím (hold head); lấy mẫu cân bằng các đoạn rẽ A/S/D
+    và xoay camera.
+  * Mức nghiệm thu trước khi xét Semi-Auto: tap:f F1 ≥ 55%, tap:mouse_left F1 ≥ 45%,
+    giữ phím F1 ≥ 65%, tỉ lệ đúng chiều camera ≥ 70% trên các khung xoay ≥ 3 px.
+
+[VĐ-07] Bộ lọc cảnh và nạp mẫu HUD còn phụ thuộc quy tắc thủ công cùng giới hạn 48 mẫu
+- Hiện trạng & vấn đề phát sinh:
+  1. Hàm nhận diện bản đồ M (safety.planet.normalized) từng báo nhầm 7 ảnh cảnh tưới cây ở phiên
+     17:50:44 là màn hình bản đồ M.
+  2. Detector trong overlay/detection.py giới hạn list(paths)[:48] theo thứ tự bảng chữ cái tên thư
+     mục; nếu thêm nhiều thư mục mẫu vật thể vào data/overlay/, các mẫu "HUD *" có thể bị đẩy ra
+     ngoài 48 mẫu đầu và mất khả năng lọc HUD Nhặt / công cụ.
+  3. Phân cảnh Menu / Vòng công cụ Tab / Hội thoại khi quan sát trực tiếp mới dựa vào mẫu HUD Giải
+     tán và độ sáng toàn khung.
+- Thông số & giải pháp cần khắc phục:
+  * Tách riêng luồng nạp 100% mẫu "HUD *" không chung hạn mức 48 mẫu của vật thể thế giới.
+  * Siết điều kiện nhận diện bản đồ M (kiểm tra đồng thời khung viền hành tinh và thanh zoom/giao
+    diện bản đồ) để đạt 0/1.376 khung báo nhầm trên phiên 17:50:44.
+  * Huấn luyện bộ phân loại cảnh nhẹ 5 lớp (Cảnh chơi, Bản đồ M, Vòng công cụ/Túi đồ, Hội thoại,
+    Tối/Đang tải) đạt độ chính xác ≥ 98%.
+
+[VĐ-08] Thiếu tập kiểm thử độc lập đủ kỹ năng và chưa có định vị liên tục khi đóng bản đồ M
+- Hiện trạng & vấn đề phát sinh:
+  1. Cả 3 vòng đều dùng chung 1 phiên xác thực duy nhất (14:35:09, 3.328 chuỗi) để vừa chọn epoch,
+     vừa hiệu chỉnh ngưỡng theo lớp → nguy cơ khớp quá mức vào một tuyến di chuyển và ánh sáng.
+  2. Phiên khóa holdout (17:55:00, 848 ảnh) chủ yếu đi dọc bờ biển/đá, chưa có đủ lượt chặt cây
+     3 nhát, nhặt gỗ/trái và tưới/hái hoa để chấm điểm toàn diện.
+  3. Khi đóng bản đồ M, phần mềm không còn tọa độ liên tục (trả về UNKNOWN), chưa thể bảo vệ vùng
+     cấm theo thời gian thực trong cảnh 3D.
+- Thông số & giải pháp cần khắc phục:
+  * Ghi bổ sung 3 phiên mới (4–6 phút/phiên, 10 FPS, điền mốc kết quả vào datasets/NHAT_KY_PHIEN.csv):
+    - Phiên Cây + Vật rơi (có đi ngang cây không chặt và nhát chặt hụt).
+    - Phiên Hoa + Tưới + Đổi công cụ Tab (có bỏ qua luống đã chăm).
+    - Phiên Hỗn hợp tuyến khác → đưa thẳng vào datasets/holdout/ làm tập kiểm thử khóa mới, tách
+      khỏi phiên validation dùng chọn ngưỡng.
+  * Giữ nguyên khóa an toàn pilot: true (chỉ cho phép Dry-Run, 0 lệnh gửi) cho tới khi đạt đủ các
+    ngưỡng nghiệm thu VĐ-01 → VĐ-07 và xác minh được định vị mốc cảnh chơi (Bước 08).
+
+
+III. THỨ TỰ ƯU TIÊN KHẮC PHỤC TRƯỚC KHI VÀO VÒNG 04 (CHECKLIST HÀNH ĐỘNG)
+--------------------------------------------------------------------------------
+[ ] Bước A — Chỉnh ngay trong nền tảng mã nguồn trước khi huấn luyện Vòng 04:
+    1. Tách riêng danh sách nạp 100% mẫu "HUD *" khỏi giới hạn 48 mẫu trong overlay/detection.py (VĐ-07).
+    2. Chuyển tiền xử lý RegionModel & train_objects sang letterbox giữ nguyên tỉ lệ khung hình (VĐ-03).
+    3. Siết nhận diện ảnh M để đạt 0 báo nhầm trên phiên tưới 17:50:44 (VĐ-07) và ghi thêm t_grab_ms
+       trong bộ ghi (VĐ-01).
+[ ] Bước B — Nâng cấp kiến trúc Nhận diện (Vòng 04A):
+    4. Nâng đầu ra Regions lên stride 4 (112 × 64) kèm center peak + box size regression; bổ sung
+       mẫu Thân cây xa, bộ kiểm thử Tre / Xương rồng và 4 lớp vật rơi / trạng thái luống hoa (VĐ-02, VĐ-04).
+[ ] Bước C — Bổ sung dữ liệu chuẩn & Nâng cấp Hành vi ngữ cảnh (Vòng 04B):
+    5. Ghi 3 phiên chuẩn có nhật ký kết quả và khóa 1 phiên hỗn hợp tuyến mới vào holdout (VĐ-08).
+    6. Nối vector trạng thái (Detector + Tracker + HUD + delta đặc trưng) vào GRU và tách nhánh
+       onset (Focal Loss) để xử lý dứt điểm tap:mouse_left và tap:f (VĐ-06).
+================================================================================
