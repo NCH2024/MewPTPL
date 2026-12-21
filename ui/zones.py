@@ -1,0 +1,444 @@
+"""Visual calibration. Clicks are relative to the image, never to the desktop."""
+
+import asyncio
+import base64
+import io
+from copy import deepcopy
+from uuid import uuid4
+
+import flet as ft
+import numpy as np
+from PIL import Image, ImageDraw
+
+from config.preferences import PROFILES, asset
+from safety.nogo_zone import NoGoZoneBlocker
+from ui.components import button, card, choice, label, note, section
+
+TOOLS = [
+    ("map", "Cắt bản đồ tham chiếu"),
+    ("roi", "Vị trí minimap khi chơi"),
+    ("player", "Cắt biểu tượng người chơi"),
+    ("rectangle", "Vùng cấm chữ nhật"),
+    ("polygon", "Vùng cấm đa giác"),
+    ("marker", "Mốc trực quan"),
+    ("icon", "Vị trí biểu tượng tương tác"),
+]
+SHAPES = ("rectangle", "polygon")
+
+
+def extract_patch(image, box, tool):
+    x, y, u, v = box
+    w, h = image.size
+    patch = image.crop((round(x * w), round(y * h), round(u * w), round(v * h)))
+    if min(patch.size) < 8 or (
+        tool != "icon" and np.asarray(patch.convert("L")).std() < 5
+    ):
+        raise ValueError("Vùng chọn quá nhỏ hoặc thiếu chi tiết")
+    return patch
+
+
+def save_image(image):
+    PROFILES.mkdir(parents=True, exist_ok=True)
+    name = uuid4().hex + ".png"
+    image.save(asset(name))
+    return name
+
+
+def rectangle(points):
+    (x, y), (u, v) = points
+    return min(x, u), min(y, v), max(x, u), max(y, v)
+
+
+def render_image(image, prefs, points, tool, result):
+    if image is None:
+        return None
+    im = image.copy()
+    im.thumbnail((1100, 850))
+    w, h = im.size
+    pen = ImageDraw.Draw(im, "RGBA")
+
+    def scaled(items):
+        return [(round(x * w), round(y * h)) for x, y in items]
+
+    if tool in SHAPES:
+        for m in prefs.markers:
+            if m.get("anchor"):
+                x, y = scaled([m["anchor"]])[0]
+                r = min(w, h) * prefs.buffer
+                pen.ellipse(
+                    (x - r, y - r, x + r, y + r),
+                    fill=(245, 60, 90, 70),
+                    outline="#FF536A",
+                    width=2,
+                )
+        for z in prefs.zones:
+            pen.polygon(
+                scaled(z["points"]), fill=(245, 60, 90, 70), outline="#FF536A", width=3
+            )
+    if result and tool not in SHAPES and result.marker_box:
+        x, y, bw, bh = result.marker_box
+        pen.rectangle(
+            (
+                x * w / image.width,
+                y * h / image.height,
+                (x + bw) * w / image.width,
+                (y + bh) * h / image.height,
+            ),
+            outline="#FF5B60",
+            width=3,
+        )
+    if tool in SHAPES and result and result.position:
+        x, y = result.position
+        x, y = x * w / image.width, y * h / image.height
+        pen.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#20E89F")
+    if len(points) > 1:
+        if tool == "polygon":
+            pen.line(scaled(points), fill="#65DEFF", width=3)
+        else:
+            x, y, u, v = rectangle(points)
+            pen.rectangle(scaled([(x, y), (u, v)]), outline="#65DEFF", width=3)
+    for x, y in scaled(points):
+        pen.ellipse((x - 4, y - 4, x + 4, y + 4), fill="#65DEFF")
+    buffer = io.BytesIO()
+    im.save(buffer, "PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+class Zones:
+    def __init__(self, app):
+        self.app = app
+        self.shot = self.reference = self.result = None
+        self.points = []
+        self.editing = None
+        self.info = note()
+        self.help = note()
+        self.status = label("")
+        self.tool = choice("Công cụ", TOOLS, "map")
+        self.tool.on_change = self.switch
+        self.name = ft.TextField(label="Tên vùng hoặc mốc", border_radius=16)
+        self.layout = choice(
+            "Bản đồ",
+            [("fixed", "Cố định"), ("moving", "Cuộn / xoay")],
+            app.prefs.layout,
+        )
+        self.capture = button(
+            "Chụp cửa sổ game", self.take, ft.Icons.CAMERA_ALT_OUTLINED
+        )
+        self.check = button("Kiểm tra trên ảnh vừa chụp", self.test, primary=False)
+        self.confirm = button("Lưu lựa chọn", self.commit)
+        self.undo = ft.TextButton("Hoàn tác", on_click=self.back)
+        self.viewer = ft.Container()
+        self.items = ft.Column(spacing=3)
+        self.sliders = {}
+        for key, minimum, maximum, steps, factor in [
+            ("threshold", 0.1, 20, 199, 100),
+            ("interval", 0.5, 3, 25, 1),
+            ("pixel", 1, 60, 59, 1),
+            ("reverse_ms", 100, 500, 8, 1),
+            ("buffer", 1, 30, 29, 100),
+        ]:
+            v = getattr(app.prefs, key) * factor
+            self.sliders[key] = ft.Slider(
+                min=minimum, max=maximum, divisions=steps, value=v, label="{value}"
+            )
+        self.apply = button("Lưu cấu hình", self.settings, primary=False)
+
+    async def load(self):
+        if self.app.prefs.reference:
+
+            def read():
+                with Image.open(asset(self.app.prefs.reference)) as image:
+                    return image.convert("RGB")
+
+            try:
+                self.reference = await asyncio.to_thread(read)
+            except (OSError, ValueError):
+                self.info.value = "Cần chụp lại bản đồ tham chiếu."
+        self.refresh_items()
+        await self.draw()
+
+    def refresh_items(self):
+        self.items.controls = []
+        p = self.app.prefs
+        for kind, items in [("zones", p.zones), ("markers", p.markers)]:
+            for idx, entry in enumerate(items):
+                self.items.controls.append(
+                    ft.Row(
+                        [
+                            ft.Icon(
+                                ft.Icons.MAP_OUTLINED
+                                if kind == "zones"
+                                else ft.Icons.FLAG_OUTLINED,
+                                size=18,
+                            ),
+                            ft.Text(entry["name"], expand=True),
+                            ft.IconButton(
+                                ft.Icons.EDIT_OUTLINED,
+                                data=(kind, idx),
+                                on_click=self.edit,
+                            ),
+                            ft.IconButton(
+                                ft.Icons.DELETE_OUTLINE,
+                                data=(kind, idx),
+                                on_click=self.remove,
+                            ),
+                        ]
+                    )
+                )
+
+    async def edit(self, e):
+        kind, idx = e.control.data
+        entry = getattr(self.app.prefs, kind)[idx]
+        self.tool.value = "polygon" if kind == "zones" else "marker"
+        self.editing = (kind, idx)
+        self.name.value = entry["name"]
+        self.points = list(entry.get("points", []))
+        await self.draw()
+
+    async def remove(self, e):
+        kind, idx = e.control.data
+        getattr(self.app.prefs, kind).pop(idx)
+        self.refresh_items()
+        await self.app.save()
+        await self.switch(e)
+
+    async def settings(self, e):
+        p = self.app.prefs
+        for key, control in self.sliders.items():
+            value = control.value
+            if key in ("threshold", "buffer"):
+                value /= 100
+            setattr(p, key, round(value, 4))
+        p.layout = self.layout.value
+        self.result = None
+        await self.app.save()
+        self.info.value = "Đã cập nhật cấu hình. Kiểm tra lại vị trí."
+        self.app.sync()
+
+    async def switch(self, e):
+        self.editing = None
+        self.points = []
+        self.name.value = ""
+        await self.draw()
+
+    async def take(self, e):
+        self.info.value = "Chuyển sang game trong 12 giây…"
+        self.app.sync()
+        try:
+            self.shot = await asyncio.to_thread(self.app.runtime.snapshot)
+            self.result = None
+            self.info.value = "Đã chụp. Chọn công cụ và đánh dấu trên ảnh."
+            await self.switch(e)
+        except (OSError, ValueError, RuntimeError) as err:
+            self.info.value = str(err)
+        self.app.sync()
+
+    async def test(self, e):
+        if self.shot is None:
+            return
+        try:
+
+            def evaluate():
+                return NoGoZoneBlocker(self.app.prefs).check(np.asarray(self.shot))
+
+            self.result = await asyncio.to_thread(evaluate)
+            r = self.result
+            self.info.value = f"{r.state} · {r.reason}" + (
+                f" · {r.score:.0%}" if r.score else ""
+            )
+            if r.position:
+                self.info.value += f" · x {r.position[0]:.0f}, y {r.position[1]:.0f}"
+            await self.draw()
+        except (OSError, ValueError) as err:
+            self.info.value = str(err)
+            self.app.sync()
+
+    async def back(self, e):
+        if self.points:
+            self.points.pop()
+        await self.draw()
+
+    async def point(self, e):
+        if self.app.runtime.busy:
+            return
+        if self.tool.value != "polygon" and len(self.points) == 2:
+            self.points = []
+        self.points.append(
+            [
+                max(0, min(1, e.local_x / self.width)),
+                max(0, min(1, e.local_y / self.height)),
+            ]
+        )
+        await self.draw()
+
+    async def draw(self):
+        shape = self.tool.value in SHAPES
+        image = self.reference if shape else self.shot
+        self.name.visible = shape or self.tool.value == "marker"
+        self.help.value = (
+            "Hãy đứng cạnh mốc khi chụp. Vị trí của bạn sẽ là tâm vùng bảo tồn dự phòng."
+            if self.tool.value == "marker"
+            else "Chạm hai góc hoặc lần lượt các đỉnh. Cuộn để phóng to."
+        )
+        if image is None:
+            self.viewer.content = note(
+                "Cần bản đồ tham chiếu."
+                if shape
+                else "Chưa có ảnh. Chọn cửa sổ ở tab Ghi trước."
+            )
+        else:
+            self.width = 268
+            self.height = self.width * image.height / image.width
+            content = await asyncio.to_thread(
+                render_image,
+                image,
+                self.app.prefs,
+                list(self.points),
+                self.tool.value,
+                self.result,
+            )
+            img = ft.Image(
+                src_base64=content,
+                width=self.width,
+                height=self.height,
+                fit=ft.ImageFit.FILL,
+            )
+            if (
+                isinstance(self.viewer.content, ft.InteractiveViewer)
+                and self.viewer.content.height == self.height
+            ):
+                self.viewer.content.content.content.src_base64 = content
+            else:
+                self.viewer.content = ft.InteractiveViewer(
+                    ft.GestureDetector(img, on_tap_up=self.point),
+                    width=self.width,
+                    height=self.height,
+                    min_scale=1,
+                    max_scale=6,
+                )
+        self.app.sync()
+
+    async def commit(self, e):
+        p = deepcopy(self.app.prefs)
+        tool = self.tool.value
+        name = self.name.value.strip()
+        try:
+            if tool in SHAPES:
+                if self.reference is None or len(self.points) < (
+                    3 if tool == "polygon" else 2
+                ):
+                    raise ValueError("Cần ảnh bản đồ và đủ đỉnh")
+                pts = self.points
+                if tool == "rectangle":
+                    x, y, u, v = rectangle(pts)
+                    pts = [[x, y], [u, y], [u, v], [x, v]]
+                area = sum(
+                    a[0] * b[1] - a[1] * b[0] for a, b in zip(pts, pts[1:] + pts[:1])
+                )
+                if abs(area) * self.reference.width * self.reference.height < 10:
+                    raise ValueError("Vùng quá nhỏ hoặc đa giác không hợp lệ")
+                entry = {"name": name or f"Vùng {len(p.zones) + 1}", "points": pts}
+                group = p.zones
+            else:
+                if self.shot is None or len(self.points) != 2:
+                    raise ValueError("Chọn hai góc đối diện trên ảnh")
+                x, y, u, v = rectangle(self.points)
+                box = [x, y, u, v]
+                patch = await asyncio.to_thread(extract_patch, self.shot, box, tool)
+                if tool == "map":
+                    if p.zones or any(m.get("anchor") for m in p.markers):
+                        raise ValueError(
+                            "Hãy xóa các vùng và mốc đã định vị trước khi thay bản đồ"
+                        )
+                    p.reference = await asyncio.to_thread(save_image, patch)
+                    p.map_roi = box
+                    p.player = ""
+                    self.reference = patch
+                elif tool == "player":
+                    p.player = await asyncio.to_thread(save_image, patch)
+                elif tool == "roi":
+                    p.map_roi = box
+                elif tool == "icon":
+                    p.icon_roi = box
+                else:
+                    group = p.markers
+
+                    def locate():
+                        return NoGoZoneBlocker(p).anchor(np.asarray(self.shot))
+
+                    anchor = await asyncio.to_thread(locate)
+                    entry = {
+                        "anchor": anchor,
+                        "name": name or f"Mốc {len(group) + 1}",
+                        "file": await asyncio.to_thread(save_image, patch),
+                    }
+            if tool in SHAPES or tool == "marker":
+                if self.editing:
+                    group[self.editing[1]] = entry
+                else:
+                    group.append(entry)
+            p.validate()
+            self.app.prefs = p
+            await self.app.save()
+            self.refresh_items()
+            self.info.value = "Đã cập nhật. Chụp và kiểm tra trước khi chạy."
+            if tool == "marker" and not entry.get("anchor"):
+                self.info.value = "Mốc chỉ chặn khi nhìn thấy. Hãy hiệu chỉnh, đăng ký lại cạnh mốc hoặc vẽ vùng cấm."
+            self.result = None
+            await self.switch(e)
+        except (ValueError, OSError) as err:
+            self.info.value = str(err)
+            self.app.sync()
+
+    def sync(self):
+        p = self.app.prefs
+        busy = self.app.runtime.busy
+        self.status.value = f"{len(p.zones)} vùng   •   {len(p.markers)} mốc"
+        self.capture.disabled = busy or self.app.preview
+        self.check.disabled = busy or self.shot is None
+        self.items.disabled = self.apply.disabled = busy
+        self.confirm.disabled = busy or (
+            len(self.points) < 3
+            if self.tool.value == "polygon"
+            else len(self.points) != 2
+        )
+        self.undo.disabled = not self.points
+
+    def controls(self):
+        s = self.sliders
+        return [
+            card(
+                section("Bảo tồn", ft.Icons.SHIELD_OUTLINED, "#28B58C"),
+                self.status,
+                self.items,
+                self.capture,
+                self.info,
+            ),
+            card(
+                self.tool,
+                self.viewer,
+                self.help,
+                self.name,
+                self.undo,
+                self.confirm,
+                self.check,
+            ),
+            card(
+                label("Định vị"),
+                self.layout,
+                note("Vùng đệm (% cạnh ngắn)"),
+                s["buffer"],
+            ),
+            card(
+                label("Phát hiện kẹt"),
+                note("Chuyển động tối thiểu (%)"),
+                s["threshold"],
+                note("Khoảng kiểm tra (giây)"),
+                s["interval"],
+                note("Ngưỡng pixel"),
+                s["pixel"],
+                note("Thời gian lùi (ms)"),
+                s["reverse_ms"],
+                self.apply,
+            ),
+        ]
