@@ -13,6 +13,12 @@ EXTERNAL = DATA / "external_images"
 FILE = DATA / "preferences.json"
 MOVES = ("w", "a", "s", "d")
 BUTTONS = ("mouse_left", "mouse_right")
+ZONE_TYPES = {
+    "blocked": "Cấm tuyệt đối",
+    "pass": "Chỉ đi qua",
+    "water": "Chỉ tưới",
+    "farm": "Được farm",
+}
 ALLOWED = (KEYS | set(BUTTONS)) - set(MOVES) - {"shift", "ctrl", "tab"}
 
 
@@ -53,7 +59,7 @@ class Preferences:
         if (
             not set(self.interactions) <= ALLOWED
             or self.camera not in ("free", "right", "off")
-            or self.layout not in ("fixed", "moving")
+            or self.layout not in ("fixed", "moving", "planet")
         ):
             raise ValueError("Cấu hình điều khiển không hợp lệ")
         if self.reference:
@@ -76,6 +82,10 @@ class Preferences:
         for zone in self.zones:
             if (
                 not zone["name"]
+                or zone.get("kind", "blocked") not in ZONE_TYPES
+                or (
+                    self.layout != "planet" and zone.get("kind", "blocked") != "blocked"
+                )
                 or len(zone["points"]) < 3
                 or not all(0 <= x <= 1 and 0 <= y <= 1 for x, y in zone["points"])
             ):

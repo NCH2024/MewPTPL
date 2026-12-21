@@ -2,8 +2,11 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from PIL import Image
 
+from config.preferences import ZONE_TYPES, asset
 from safety.localization import Localizer, crop, features, peak, read_gray, transform
+from safety.planet import PlanetLocator, normalized
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,7 @@ class NoGoZoneBlocker:
     def __init__(self, prefs):
         prefs.validate()
         self.roi = prefs.map_roi
+        self.planet = prefs.layout == "planet"
         self.localizer = None
         self.markers = []
         self.anchors = []
@@ -39,27 +43,39 @@ class NoGoZoneBlocker:
             if item.get("anchor"):
                 self.anchors.append((item["name"], item["anchor"]))
         self.zones = []
-        if prefs.reference and prefs.player and self.roi:
+        if self.planet and prefs.reference:
+            with Image.open(asset(prefs.reference)) as image:
+                self.localizer = PlanetLocator(image.convert("RGBA"))
+                self.w, self.h = image.size
+        elif prefs.reference and prefs.player and self.roi:
             ref = read_gray(prefs.reference)
             self.localizer = Localizer(ref, read_gray(prefs.player), prefs.layout)
             self.h, self.w = ref.shape
+        if self.localizer:
             self.margin = prefs.buffer * min(self.w, self.h)
             for z in prefs.zones:
                 polygon = np.float32(z["points"]) * np.float32([self.w, self.h])
                 if cv2.contourArea(polygon) < 5:
                     raise ValueError("Vùng cấm quá nhỏ")
-                self.zones.append((z["name"], polygon))
+                self.zones.append((z["name"], polygon, z.get("kind", "blocked")))
 
     def classify(self, pos):
         if pos is None or not self.localizer or not (self.zones or self.anchors):
-            return Decision("UNKNOWN", "Cần xác nhận vị trí, vùng cấm hoặc mốc")
+            return Decision("UNKNOWN", "Cần xác nhận vị trí, vùng cấm hoặc mốc", pos)
         x, y = pos
         distance = min(x, y, self.w - x, self.h - y)
         if distance < 0:
             return Decision("UNKNOWN", "Ngoài bản đồ")
         nearby = "Biên bản đồ"
-        for name, poly in self.zones:
+        permissions = []
+        for name, poly, kind in self.zones:
             d = -cv2.pointPolygonTest(poly, (float(x), float(y)), True)
+            if kind != "blocked":
+                if d < -self.margin:
+                    permissions.append((kind, name))
+                elif abs(d) <= self.margin and abs(d) < distance:
+                    distance, nearby = abs(d), name
+                continue
             if d <= 0:
                 return Decision("BLOCKED", name, pos)
             if d < distance:
@@ -73,11 +89,19 @@ class NoGoZoneBlocker:
                 distance, nearby = d, name
         if distance <= self.margin:
             return Decision("WARNING", nearby, pos, distance / self.margin)
+        if self.planet:
+            # A map observation is never approval to send input, even on a farm.
+            if len(permissions) != 1:
+                return Decision("UNKNOWN", "Vùng chồng lấn hoặc chưa phân loại", pos)
+            kind, name = permissions[0]
+            return Decision(kind.upper(), f"{ZONE_TYPES[kind]} · {name}", pos)
         return Decision("SAFE", "Đã định vị", pos, distance / self.margin)
 
     def anchor(self, rgb):
         if not self.localizer:
             return None
+        if self.planet:
+            return None  # A gameplay landmark has no simultaneous M coordinates.
         pos = self.localizer.locate(
             crop(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), self.roi)
         )
@@ -104,5 +128,15 @@ class NoGoZoneBlocker:
                     return Decision(
                         "BLOCKED", name, marker_box=cv2.boundingRect(corners)
                     )
+        if self.planet:
+            frame = normalized(rgb)
+            if frame is None:
+                return Decision("UNKNOWN", "Chưa thấy bản đồ M · khóa lệnh")
+            pos = self.localizer.locate(frame) if self.localizer else None
+            if not pos:
+                return Decision(
+                    "UNKNOWN", "Không khớp địa hình hoặc biểu tượng người chơi"
+                )
+            return self.classify(pos)
         pos = self.localizer.locate(crop(gray, self.roi)) if self.localizer else None
         return self.classify(pos)

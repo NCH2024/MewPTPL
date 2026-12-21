@@ -21,6 +21,9 @@ class DataRecorder:
         self.count = self.size = self.total = 0
         self.status = "Sẵn sàng"
         self.error = ""
+        self.key_frames = self.mouse_frames = 0
+        self.last_motion = (0, 0)
+        self.recovered = 0
         self.reset_inputs()
 
     def reset_inputs(self):
@@ -40,6 +43,10 @@ class DataRecorder:
                 bool(self.worker and self.worker.is_alive()),
                 self.paused,
             )
+
+    def diagnostics(self):
+        with self.lock:
+            return self.key_frames, self.mouse_frames, self.last_motion, self.recovered
 
     def configure(self, target, fps):
         with self.lock:
@@ -70,6 +77,8 @@ class DataRecorder:
                     return
                 self.error = ""
                 self.count = self.size = self.total = 0
+                self.key_frames = self.mouse_frames = self.recovered = 0
+                self.last_motion = (0, 0)
                 self.status = "Đang mở phiên"
                 self.start = time.perf_counter()
                 self.stop.clear()
@@ -86,14 +95,42 @@ class DataRecorder:
             if not self.desktop.focus(self.target):
                 self.reset_inputs()
                 return
-            if pos is not None:
-                if self.pos is not None:
-                    self.dx += pos[0] - self.pos[0]
-                    self.dy += pos[1] - self.pos[1]
-                self.pos = pos
-            if key and (key in self.held) != down:
-                (self.held.add if down else self.held.remove)(key)
-                self.events.append([self.elapsed(), key, down])
+            self.update_input(key, down, pos)
+
+    def update_input(self, key=None, down=False, pos=None):
+        if pos is not None:
+            if self.pos is not None:
+                self.dx += pos[0] - self.pos[0]
+                self.dy += pos[1] - self.pos[1]
+            self.pos = pos
+        if key and (key in self.held) != down:
+            (self.held.add if down else self.held.remove)(key)
+            self.events.append([self.elapsed(), key, down])
+
+    def reconcile(self):
+        """Fill missed transitions without repeating events already seen by hooks."""
+        with self.lock:
+            if self.paused or self.stop.is_set():
+                return
+            if not self.desktop.focus(self.target):
+                self.reset_inputs()
+                return
+            keys, pos = self.desktop.input_state()
+            if not self.desktop.focus(self.target):
+                self.reset_inputs()
+                return
+            for key in sorted(keys ^ self.held):
+                self.update_input(key, key in keys)
+                self.recovered += 1
+            self.update_input(pos=pos)
+
+    def poll_inputs(self):
+        try:
+            while not self.stop.wait(0.015):
+                self.reconcile()
+        except Exception as exc:  # noqa: BLE001 - stop the worker on a platform failure
+            self.error = f"Lỗi đọc thao tác · {exc}"
+            self.command("stop")
 
     def sample(self):
         with self.lock:
@@ -115,7 +152,11 @@ class DataRecorder:
             return row
 
     def run(self):
+        poller = None
         try:
+            if hasattr(self.desktop, "input_state"):
+                poller = threading.Thread(target=self.poll_inputs, daemon=True)
+                poller.start()
             folder = self.root / (
                 datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8]
             )
@@ -143,6 +184,11 @@ class DataRecorder:
                             log.flush()
                             with self.lock:
                                 self.count += 1
+                                if row["keys"] or row["events"]:
+                                    self.key_frames += 1
+                                if any(row["mouse"]):
+                                    self.mouse_frames += 1
+                                    self.last_motion = tuple(row["mouse"])
                                 self.size += path.stat().st_size
                                 self.total = self.size + log.tell()
                                 if not self.paused and not self.stop.is_set():
@@ -152,3 +198,7 @@ class DataRecorder:
             with self.lock:
                 self.command("stop")
                 self.error = str(exc) or type(exc).__name__
+        finally:
+            self.stop.set()
+            if poller:
+                poller.join()

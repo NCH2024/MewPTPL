@@ -4,6 +4,7 @@ import time
 
 import flet as ft
 
+from ai.dataset import has_labels
 from config.preferences import ALLOWED, MODELS
 from config.settings import ROOT
 from ui.components import button, card, choice, label, note, section
@@ -58,6 +59,7 @@ class Model:
             label="Dùng F7 / F6 thay F9 / F8", value=p.alternate, on_change=app.theme
         )
         self.folders = {}
+        self.skipped = note()
         self.paths = {}
 
     async def save(self, e):
@@ -106,13 +108,17 @@ class Model:
                 }
 
             if self.app.preview:
-                return {}, {}
-            return folders(ROOT, "actions.jsonl"), folders(MODELS, "metadata.json")
+                return {}, {}, 0
+            sessions = folders(ROOT, "actions.jsonl")
+            valid = {k: v for k, v in sessions.items() if has_labels(v)}
+            return valid, folders(MODELS, "metadata.json"), len(sessions) - len(valid)
 
-        self.folders, self.paths = await asyncio.to_thread(scan_files)
-        self.sessions.options = [ft.dropdown.Option("*", "Tất cả phiên")] + [
-            ft.dropdown.Option(k) for k in self.folders
-        ]
+        self.folders, self.paths, skipped = await asyncio.to_thread(scan_files)
+        self.skipped.visible = bool(skipped)
+        self.skipped.value = f"Bỏ qua {skipped} phiên thiếu nhãn hoặc lỗi log. Ảnh vẫn có thể dùng để quét bản đồ M."
+        self.sessions.options = [
+            ft.dropdown.Option("*", "Tất cả phiên có thao tác")
+        ] + [ft.dropdown.Option(k) for k in self.folders]
         if self.sessions.value not in self.folders and self.sessions.value != "*":
             self.sessions.value = "*" if self.folders else None
         self.models.options = [ft.dropdown.Option(k) for k in self.paths]
@@ -143,7 +149,7 @@ class Model:
         rt = self.app.runtime
         training = rt.training
         self.progress.value = rt.progress or (
-            "Ghi ít nhất 45 ảnh liên tục để tách train và validation."
+            "Ghi ít nhất 45 ảnh liên tục có thao tác để tách train và validation."
             if not self.folders
             else "Chỉ dùng dữ liệu thật đã ghi."
         )
@@ -177,6 +183,7 @@ class Model:
             card(
                 label("Huấn luyện"),
                 self.sessions,
+                self.skipped,
                 self.kind,
                 self.progress,
                 self.train,

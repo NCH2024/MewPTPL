@@ -87,6 +87,7 @@ class App:
                 self.runtime.busy,
                 self.runtime.error,
                 self.runtime.progress,
+                self.runtime.map_progress,
             )
             if ended:
                 await self.model.scan(latest=True)
@@ -134,6 +135,8 @@ class App:
         i = self.nav.selected_index
         self.body.controls = [header(*TITLES[i]), self.error, *self.tabs[i].controls()]
         self.sync()
+        if i == 2:
+            await self.zones.planet.list_sessions()
         if i == 3:
             await self.model.scan()
 

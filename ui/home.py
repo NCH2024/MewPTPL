@@ -49,7 +49,10 @@ class Home:
         rt = self.app.runtime
         status = rt.agent.status
         busy = rt.agent.active
-        self.mode.disabled = rt.busy
+        planet = self.app.prefs.layout == "planet"
+        if planet:
+            self.mode.value = DRY
+        self.mode.disabled = rt.busy or planet
         self.start.disabled = rt.busy and not busy
         self.start.text = (
             "Dừng bot"
@@ -83,6 +86,10 @@ class Home:
             SEMI: "Bạn điều hướng. Bot chỉ tương tác và đổi công cụ.",
             MODES[2]: "Bot điều hướng và tương tác. Kiểm tra Dry-Run trước khi bật.",
         }[self.mode.value]
+        if planet:
+            self.note.value = (
+                "Bản đồ M · chỉ Dry-Run. Không gửi lệnh khi chưa định vị liên tục."
+            )
 
     def controls(self):
         return [

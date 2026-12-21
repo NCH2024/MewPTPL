@@ -19,6 +19,21 @@ MEAN = np.float32([0.485, 0.456, 0.406])
 STD = np.float32([0.229, 0.224, 0.225])
 
 
+def has_labels(folder):
+    """Skip image-only sessions without touching them or opening every JPEG."""
+    try:
+        with (folder / "actions.jsonl").open(encoding="utf8") as f:
+            for line in f:
+                row = json.loads(line)
+                if any(k in KEYS for k in row["keys"]) or any(
+                    down and k in KEYS for _, k, down in row["events"]
+                ):
+                    return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    return False
+
+
 def preprocess(image):
     if not isinstance(image, Image.Image):
         image = Image.fromarray(image)

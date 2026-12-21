@@ -40,6 +40,8 @@ class AgentRunner:
         with self.lock:
             if self.active or mode not in MODES or not target or not folder:
                 raise ValueError("Hãy chọn cửa sổ và model hợp lệ")
+            if mode != DRY and prefs.layout == "planet":
+                raise ValueError("Bản đồ M chỉ hỗ trợ Dry-Run. Đóng M sẽ mất định vị.")
             if mode != DRY and not (
                 prefs.reference
                 and prefs.map_roi

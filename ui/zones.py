@@ -6,24 +6,32 @@ import io
 from copy import deepcopy
 from uuid import uuid4
 
+import cv2
 import flet as ft
 import numpy as np
 from PIL import Image, ImageDraw
 
-from config.preferences import PROFILES, asset
+from config.preferences import PROFILES, ZONE_TYPES, asset
 from safety.nogo_zone import NoGoZoneBlocker
 from ui.components import button, card, choice, label, note, section
+from ui.planet import PlanetPanel
 
 TOOLS = [
     ("map", "Cắt bản đồ tham chiếu"),
     ("roi", "Vị trí minimap khi chơi"),
     ("player", "Cắt biểu tượng người chơi"),
-    ("rectangle", "Vùng cấm chữ nhật"),
-    ("polygon", "Vùng cấm đa giác"),
+    ("rectangle", "Vẽ vùng chữ nhật"),
+    ("polygon", "Vẽ vùng đa giác"),
     ("marker", "Mốc trực quan"),
     ("icon", "Vị trí biểu tượng tương tác"),
 ]
 SHAPES = ("rectangle", "polygon")
+ZONE_COLORS = {
+    "blocked": "#FF536A",
+    "pass": "#FFCE38",
+    "water": "#459BFF",
+    "farm": "#21CE82",
+}
 
 
 def extract_patch(image, box, tool):
@@ -53,6 +61,10 @@ def render_image(image, prefs, points, tool, result):
     if image is None:
         return None
     im = image.copy()
+    if im.mode == "RGBA":
+        background = Image.new("RGB", im.size, "#303139")
+        background.paste(im, mask=im.getchannel("A"))
+        im = background
     im.thumbnail((1100, 850))
     w, h = im.size
     pen = ImageDraw.Draw(im, "RGBA")
@@ -72,9 +84,17 @@ def render_image(image, prefs, points, tool, result):
                     width=2,
                 )
         for z in prefs.zones:
-            pen.polygon(
-                scaled(z["points"]), fill=(245, 60, 90, 70), outline="#FF536A", width=3
-            )
+            color = ZONE_COLORS[z.get("kind", "blocked")]
+            rgb = bytes.fromhex(color[1:])
+            pts = scaled(z["points"])
+            if prefs.layout == "planet":
+                pen.line(
+                    pts + [pts[0]],
+                    fill=(*rgb, 55),
+                    width=max(1, round(2 * min(w, h) * prefs.buffer)),
+                    joint="curve",
+                )
+            pen.polygon(pts, fill=(*rgb, 70), outline=color, width=3)
     if result and tool not in SHAPES and result.marker_box:
         x, y, bw, bh = result.marker_box
         pen.rectangle(
@@ -112,13 +132,20 @@ class Zones:
         self.editing = None
         self.info = note()
         self.help = note()
+        self.result_note = note()
         self.status = label("")
+        self.planet = PlanetPanel(self, render_image, save_image)
+        self.kind = choice("Quyền trong vùng", list(ZONE_TYPES.items()), "blocked")
         self.tool = choice("Công cụ", TOOLS, "map")
         self.tool.on_change = self.switch
         self.name = ft.TextField(label="Tên vùng hoặc mốc", border_radius=16)
         self.layout = choice(
             "Bản đồ",
-            [("fixed", "Cố định"), ("moving", "Cuộn / xoay")],
+            [
+                ("fixed", "Cố định"),
+                ("moving", "Cuộn / xoay"),
+                ("planet", "Hành tinh · M"),
+            ],
             app.prefs.layout,
         )
         self.capture = button(
@@ -148,12 +175,16 @@ class Zones:
 
             def read():
                 with Image.open(asset(self.app.prefs.reference)) as image:
-                    return image.convert("RGB")
+                    return image.convert(
+                        "RGBA" if self.app.prefs.layout == "planet" else "RGB"
+                    )
 
             try:
                 self.reference = await asyncio.to_thread(read)
             except (OSError, ValueError):
                 self.info.value = "Cần chụp lại bản đồ tham chiếu."
+        if self.app.prefs.layout == "planet":
+            self.tool.value = "rectangle"
         self.refresh_items()
         await self.draw()
 
@@ -171,7 +202,15 @@ class Zones:
                                 else ft.Icons.FLAG_OUTLINED,
                                 size=18,
                             ),
-                            ft.Text(entry["name"], expand=True),
+                            ft.Text(
+                                entry["name"]
+                                + (
+                                    " · " + ZONE_TYPES[entry.get("kind", "blocked")]
+                                    if kind == "zones"
+                                    else ""
+                                ),
+                                expand=True,
+                            ),
                             ft.IconButton(
                                 ft.Icons.EDIT_OUTLINED,
                                 data=(kind, idx),
@@ -191,6 +230,7 @@ class Zones:
         entry = getattr(self.app.prefs, kind)[idx]
         self.tool.value = "polygon" if kind == "zones" else "marker"
         self.editing = (kind, idx)
+        self.kind.value = entry.get("kind", "blocked")
         self.name.value = entry["name"]
         self.points = list(entry.get("points", []))
         await self.draw()
@@ -204,6 +244,11 @@ class Zones:
 
     async def settings(self, e):
         p = self.app.prefs
+        if (self.layout.value == "planet") != (p.layout == "planet"):
+            self.layout.value = p.layout
+            self.info.value = "Dùng bản đồ đã ghép để bật chế độ M, hoặc cắt lại bản đồ để dùng minimap."
+            self.app.sync()
+            return
         for key, control in self.sliders.items():
             value = control.value
             if key in ("threshold", "buffer"):
@@ -213,10 +258,11 @@ class Zones:
         self.result = None
         await self.app.save()
         self.info.value = "Đã cập nhật cấu hình. Kiểm tra lại vị trí."
-        self.app.sync()
+        await self.draw()
 
     async def switch(self, e):
         self.editing = None
+        self.kind.value = "blocked"
         self.points = []
         self.name.value = ""
         await self.draw()
@@ -226,6 +272,7 @@ class Zones:
         self.app.sync()
         try:
             self.shot = await asyncio.to_thread(self.app.runtime.snapshot)
+            self.planet.sample.value = None
             self.result = None
             self.info.value = "Đã chụp. Chọn công cụ và đánh dấu trên ảnh."
             await self.switch(e)
@@ -236,22 +283,27 @@ class Zones:
     async def test(self, e):
         if self.shot is None:
             return
+        self.result = None
+        shot = self.shot
+        prefs = deepcopy(self.app.prefs)
         try:
 
             def evaluate():
-                return NoGoZoneBlocker(self.app.prefs).check(np.asarray(self.shot))
+                return NoGoZoneBlocker(prefs).check(np.asarray(shot))
 
-            self.result = await asyncio.to_thread(evaluate)
-            r = self.result
+            r = await asyncio.to_thread(evaluate)
+            if self.shot is not shot or self.app.prefs != prefs:
+                return
+            self.result = r
             self.info.value = f"{r.state} · {r.reason}" + (
                 f" · {r.score:.0%}" if r.score else ""
             )
             if r.position:
                 self.info.value += f" · x {r.position[0]:.0f}, y {r.position[1]:.0f}"
             await self.draw()
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, cv2.error) as err:
             self.info.value = str(err)
-            self.app.sync()
+            await self.draw()
 
     async def back(self, e):
         if self.points:
@@ -263,6 +315,8 @@ class Zones:
             return
         if self.tool.value != "polygon" and len(self.points) == 2:
             self.points = []
+        if not (0 <= e.local_x <= self.width and 0 <= e.local_y <= self.height):
+            return
         self.points.append(
             [
                 max(0, min(1, e.local_x / self.width)),
@@ -273,6 +327,7 @@ class Zones:
 
     async def draw(self):
         shape = self.tool.value in SHAPES
+        self.kind.visible = shape and self.app.prefs.layout == "planet"
         image = self.reference if shape else self.shot
         self.name.visible = shape or self.tool.value == "marker"
         self.help.value = (
@@ -338,6 +393,8 @@ class Zones:
                 if abs(area) * self.reference.width * self.reference.height < 10:
                     raise ValueError("Vùng quá nhỏ hoặc đa giác không hợp lệ")
                 entry = {"name": name or f"Vùng {len(p.zones) + 1}", "points": pts}
+                if p.layout == "planet":
+                    entry["kind"] = self.kind.value
                 group = p.zones
             else:
                 if self.shot is None or len(self.points) != 2:
@@ -351,6 +408,8 @@ class Zones:
                             "Hãy xóa các vùng và mốc đã định vị trước khi thay bản đồ"
                         )
                     p.reference = await asyncio.to_thread(save_image, patch)
+                    if p.layout == "planet":
+                        p.layout = self.layout.value = "fixed"
                     p.map_roi = box
                     p.player = ""
                     self.reference = patch
@@ -393,20 +452,29 @@ class Zones:
     def sync(self):
         p = self.app.prefs
         busy = self.app.runtime.busy
+        self.planet.sync()
+        self.tool.disabled = self.kind.disabled = busy
         self.status.value = f"{len(p.zones)} vùng   •   {len(p.markers)} mốc"
+        self.result_note.visible = self.result is not None
+        self.result_note.value = self.info.value if self.result else ""
         self.capture.disabled = busy or self.app.preview
         self.check.disabled = busy or self.shot is None
         self.items.disabled = self.apply.disabled = busy
-        self.confirm.disabled = busy or (
-            len(self.points) < 3
-            if self.tool.value == "polygon"
-            else len(self.points) != 2
+        self.confirm.disabled = (
+            busy
+            or (p.layout == "planet" and self.tool.value in ("player", "roi"))
+            or (
+                len(self.points) < 3
+                if self.tool.value == "polygon"
+                else len(self.points) != 2
+            )
         )
         self.undo.disabled = not self.points
 
     def controls(self):
         s = self.sliders
         return [
+            self.planet.controls(),
             card(
                 section("Bảo tồn", ft.Icons.SHIELD_OUTLINED, "#28B58C"),
                 self.status,
@@ -416,12 +484,15 @@ class Zones:
             ),
             card(
                 self.tool,
+                self.kind,
                 self.viewer,
                 self.help,
                 self.name,
                 self.undo,
                 self.confirm,
+                self.planet.sample,
                 self.check,
+                self.result_note,
             ),
             card(
                 label("Định vị"),

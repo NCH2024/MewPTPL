@@ -2,7 +2,7 @@ import asyncio
 
 import flet as ft
 
-from ui.components import button, card, choice, label, note, section
+from ui.components import RED, button, card, choice, label, note, section
 
 
 class Record:
@@ -23,6 +23,8 @@ class Record:
         self.status = label("")
         self.numbers = note()
         self.keys = note()
+        self.inputs = note()
+        self.warning = ft.Text(color=RED, size=13, visible=False)
         self.hint = note()
         self.record = button("Ghi", self.command, ft.Icons.FIBER_MANUAL_RECORD)
         self.pause = button("Tạm nghỉ", self.command, ft.Icons.PAUSE, False)
@@ -64,6 +66,18 @@ class Record:
         self.status.value = state
         self.numbers.value = f"{n:,} ảnh    •    {size / 1048576:.2f} MiB"
         self.keys.value = "Đang giữ     " + (" + ".join(held).upper() or "—")
+        keys, mouse, delta, recovered = rt.rec.diagnostics()
+        self.inputs.value = (
+            f"Ảnh có phím / nút chuột: {keys:,}   •   Rê: {mouse:,}\n"
+            f"Δ chuột {delta}   •   Bổ sung: {recovered}"
+        )
+        self.warning.visible = not keys and (
+            n >= 5 * rt.rec.fps or (n > 0 and not active)
+        )
+        self.warning.value = (
+            "Chưa ghi được phím hoặc nút chuột. Thử giữ W trong game rồi kiểm tra lại. "
+            "Phiên trống sẽ bị bỏ qua khi học."
+        )
         self.target.disabled = self.refresh.disabled = self.fps.disabled = rt.busy
         self.record.disabled = (rt.busy and not active) or self.app.preview
         self.pause.disabled = not active
@@ -82,6 +96,8 @@ class Record:
                 self.status,
                 self.numbers,
                 self.keys,
+                self.inputs,
+                self.warning,
             ),
             self.hint,
             self.record,

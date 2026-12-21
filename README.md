@@ -29,7 +29,21 @@ Mặc định ONNX chạy CPU. Tùy chọn CUDA chỉ có tác dụng khi đã c
 
 `datasets/<phiên>/actions.jsonl` giữ nguyên định dạng Phase 1. Mỗi dòng tham chiếu ảnh JPEG tối đa 960 × 540 qua `image`. Các trường còn lại gồm thời gian `t_ms`, tốc độ mục tiêu `fps`, phím và nút giữ `keys`, chuyển động con trỏ tương đối `mouse` cùng `events` dạng [thời điểm ms, tên, đang nhấn]. Trò chơi khóa con trỏ có thể làm sai lệch chuyển động camera. Sự kiện sau ảnh cuối có thể không được lưu.
 
-### 2. Hiệu chỉnh vùng bảo tồn
+**Kiểm tra dữ liệu trước khi ghi dài.** Ghi thử khoảng 10 giây, giữ W, nhả phím, di chuyển và nhấp chuột rồi nhấn F10. Xem số ảnh có phím hoặc nút chuột, số ảnh rê chuột và độ dịch chuyển gần nhất. “Bổ sung” đếm các chuyển trạng thái mà Windows phát hiện ngoài sự kiện đã ghi. Bộ ghi chỉ đối chiếu trạng thái các phím điều khiển và vị trí con trỏ khi phiên đang ghi và cửa sổ đích ở phía trước. Thao tác ngắn có thể bị bỏ sót nếu nguồn sự kiện không hoạt động. Không có phím hoặc nút chuột sau khoảng 5 giây ảnh ở FPS mục tiêu sẽ hiện cảnh báo. Luôn thử F10 với game đang ở phía trước.
+
+### 2. Bản đồ hành tinh M và vùng bảo tồn
+
+Trong Petit Planet, mở bản đồ bằng **M**. Chức năng này dùng ảnh màn hình 16:9, đã thử với ảnh 960 × 540. Không cần model hoặc phiên có nhãn để ghép bản đồ.
+
+1. Trong **Vùng cấm → Bản đồ hành tinh · M**, chọn phiên có mở M, bấm **Quét ảnh M trong phiên**. F10 hủy quét. Phần mềm đọc một trong bốn ảnh JPEG và giữ các góc ổn định, tối đa 32 góc. Để tạo phiên riêng, mở M và giữ yên khoảng hai giây ở mỗi góc, giữ nguyên zoom, chừa nhiều phần chồng lấn có đường và công trình dễ phân biệt. Đừng dùng phiên chuyên quét bản đồ để học thao tác.
+2. Nếu muốn thêm từng góc, chọn cửa sổ ở **Ghi**, mở M trước, bấm **Chụp cửa sổ game**, chuyển về game trong 12 giây. Sau khi chụp, bấm **Thêm góc M vừa chụp**. Ứng dụng không tự bấm M.
+3. Kiểm tra bản nháp, đặc biệt đường nối, cầu thang và vùng có nhiều cây giống nhau. Màu xám là vùng chưa có ảnh. Chỉ nhóm ảnh ghép được với nhau mới xuất hiện. Bấm **Dùng bản đồ đã ghép** để thay ảnh tham chiếu khi đã hài lòng. Nếu có vùng hoặc mốc kèm tọa độ, phần mềm chặn thay bản đồ để tránh dùng sai tọa độ.
+4. Chọn **Vẽ vùng chữ nhật** hoặc **Vẽ vùng đa giác**, chọn quyền, đánh dấu trên bản đồ, đặt tên rồi bấm **Lưu lựa chọn**. Chỉnh vùng đệm và bấm **Lưu cấu hình**. Kiểm tra chấm định vị qua **Kiểm tra góc M** ngay sau khi ghép hoặc chụp ảnh M mới rồi bấm **Kiểm tra trên ảnh vừa chụp**.
+5. Đỏ là cấm, vàng chỉ đi qua, xanh lam chỉ tưới và xanh lá được farm. Vùng cấm có ưu tiên cao nhất. Khi không khớp, không có vùng phân loại hoặc có nhiều quyền chồng lấn, kết quả là UNKNOWN. Chấm định vị là ước lượng từ tên và mũi tên cam, có thể sai khi giao diện thay đổi hoặc có vật che.
+
+**Chế độ M chỉ để kiểm tra và Dry-Run.** Các quyền là nhãn trên bản đồ. Bản đồ đã đóng không còn cung cấp tọa độ, nên không dùng vị trí cũ để phát lệnh. Semi-Auto và Full-Auto bị khóa với bản đồ M. Không dùng ảnh M làm minimap.
+
+#### Chế độ cũ dành cho game có minimap thường trực
 
 - Chọn cửa sổ ở **Ghi**, dừng các tác vụ. Vào **Vùng cấm**, bấm **Chụp cửa sổ game**, chuyển sang game trong 12 giây, rồi quay về MewPTPL sau khi đã chụp.
 - Chọn **Cắt bản đồ tham chiếu**, chạm hai góc bản đồ và lưu. Phóng to bằng cuộn chuột để chọn chính xác.
@@ -42,7 +56,7 @@ Mặc định ONNX chạy CPU. Tùy chọn CUDA chỉ có tác dụng khi đã c
 
 ### 3. Huấn luyện
 
-Trong **Model**, chọn một phiên hoặc tất cả phiên đã hoàn thành. Dùng nhiều phiên độc lập để kiểm chứng trên dữ liệu chưa học. Với một phiên, nên có tối thiểu 45 ảnh liên tục để chia tập. Đây chỉ là mức đủ chạy pipeline. Dữ liệu ngắn không chứng minh khả năng tự chơi.
+Trong **Model**, chọn một phiên hoặc tất cả phiên có thao tác. Danh sách bỏ qua phiên không có phím hoặc nút chuột dùng được cho mô hình. Ảnh gốc vẫn được giữ lại. Dùng nhiều phiên độc lập để kiểm chứng trên dữ liệu chưa học. Với một phiên, nên có tối thiểu 45 ảnh liên tục để chia tập. Đây chỉ là mức đủ chạy pipeline. Dữ liệu ngắn không chứng minh khả năng tự chơi.
 
 - **MobileNetV3** tải trọng số ImageNet từ PyTorch ở lần dùng đầu. Có thể bật tinh chỉnh khối cuối trong nửa sau của quá trình học từ hai epoch trở lên.
 - **CNN nhẹ** dùng khi offline, học từ đầu và có thể cần nhiều dữ liệu hơn.
@@ -69,7 +83,7 @@ Hai chế độ thật dừng khi có cảnh báo vùng cấm, mất vị trí, 
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m pytest -q --capture=sys
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m playwright install chromium
 .\.venv\Scripts\python.exe preview.py

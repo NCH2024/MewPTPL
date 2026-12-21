@@ -1,5 +1,6 @@
 import ctypes
 import os
+import threading
 from ctypes import wintypes
 
 import mss
@@ -43,6 +44,26 @@ def rect(target):
 capture = mss.mss
 
 
+def key_down(vk):
+    return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+RECORD_CODES = {
+    "shift": 16,
+    "ctrl": 17,
+    "space": 32,
+    "tab": 9,
+    "mouse_left": 1,
+    "mouse_right": 2,
+    **{k: ord(k.upper()) for k in KEYS if len(k) == 1},
+}
+
+
+def input_state():
+    """Only sampled while recording the selected foreground window."""
+    return {k for k, vk in RECORD_CODES.items() if key_down(vk)}, win.GetCursorPos()
+
+
 def grab(camera, box):
     shot = camera.grab(box)
     return Image.frombytes("RGB", shot.size, shot.rgb)
@@ -53,6 +74,8 @@ class Hooks:
         self.rec = rec
         self.hotkeys = HOTKEYS
         self.pressed = set()
+        self.closed = threading.Event()
+        self.guard = None
         self.listeners = [
             keyboard.Listener(
                 on_press=lambda k: self.key(k, True),
@@ -92,11 +115,25 @@ class Hooks:
             self.send(key="mouse_" + button.name, down=down, pos=(x, y))
 
     def start(self):
+        # Keep the emergency stop independent of pynput listener delivery.
+        self.guard = threading.Thread(target=self.watch_stop, daemon=True)
+        self.guard.start()
         for listener in self.listeners:
             listener.start()
             listener.wait()
 
+    def watch_stop(self):
+        pressed = False
+        while not self.closed.wait(0.02):
+            down = key_down(0x79)  # VK_F10
+            if down and not pressed:
+                self.rec.command("stop")
+            pressed = down
+
     def close(self):
+        self.closed.set()
+        if self.guard:
+            self.guard.join(1)
         for listener in self.listeners:
             listener.stop()
         self.rec.command("stop")

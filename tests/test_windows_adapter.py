@@ -34,6 +34,24 @@ def test_hotkeys(windows):
     hooks.close()
 
 
+def test_f10_fallback_without_listener(windows, monkeypatch):
+    rt = Mock()
+    hooks = windows.Hooks(rt)
+    hooks.closed = Mock()
+    hooks.closed.wait.side_effect = [False, False, False, True]
+    key = Mock(side_effect=[False, True, True])
+    monkeypatch.setattr(windows, "key_down", key)
+    hooks.watch_stop()
+    key.assert_called_with(0x79)
+    rt.command.assert_called_once_with("stop")
+
+
+def test_windows_record_state(windows, monkeypatch):
+    monkeypatch.setattr(windows, "key_down", lambda vk: vk in {87, 1, 0x79, 77})
+    windows.win.GetCursorPos.return_value = (5, 9)
+    assert windows.input_state() == ({"w", "mouse_left"}, (5, 9))
+
+
 def test_send_input_fields(windows):
     device = windows.WindowsInput.__new__(windows.WindowsInput)
     device.api = Mock()

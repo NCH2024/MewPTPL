@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from ai.dataset import COLUMNS, LENGTH, read_session, split
+from ai.dataset import COLUMNS, LENGTH, has_labels, read_session, split
 from ai.inference import Action, Inference
 from ai.trainer import train
 
@@ -41,6 +41,14 @@ def test_labels_and_split(tmp_path):
         read_session(root)
     with pytest.raises(ValueError):
         split([])
+
+
+def test_image_only_sessions_are_skipped(tmp_path):
+    log = tmp_path / "actions.jsonl"
+    log.write_text('{"keys":[],"events":[],"mouse":[0,0]}\n')
+    assert not has_labels(tmp_path)
+    log.write_text('{"keys":[],"events":[[14,"tab",true],[24,"tab",false]]}\n')
+    assert has_labels(tmp_path)
 
 
 def test_train_export_inference(tmp_path):

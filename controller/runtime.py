@@ -20,6 +20,9 @@ class Runtime:
         self.progress = ""
         self.error = ""
         self.calibrating = False
+        self.mapping = False
+        self.cancel_map = threading.Event()
+        self.map_progress = ""
         self.cancel_capture = threading.Event()
         self.closed = False
 
@@ -30,7 +33,11 @@ class Runtime:
     @property
     def busy(self):
         return (
-            self.agent.active or self.rec.view()[5] or self.training or self.calibrating
+            self.agent.active
+            or self.rec.view()[5]
+            or self.training
+            or self.calibrating
+            or self.mapping
         )
 
     def input(self, **kwargs):
@@ -41,12 +48,17 @@ class Runtime:
             if action == "stop":
                 self.agent.halt()
                 self.cancel_capture.set()
+                self.cancel_map.set()
                 self.rec.command("stop")
                 if self.training:
                     self.cancel.set()
                     self.progress = "Đang hủy…"
             elif not (
-                self.closed or self.agent.active or self.training or self.calibrating
+                self.closed
+                or self.agent.active
+                or self.training
+                or self.calibrating
+                or self.mapping
             ):
                 self.error = ""
                 self.rec.command(action)
