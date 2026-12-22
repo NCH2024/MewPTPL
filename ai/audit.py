@@ -33,6 +33,10 @@ def audit(folder: Path):
     issues = []
     seen = set()
     previous = None
+    captures = []
+    event_lags = []
+    nearest = []
+    prev_grab = None
     with (folder / "actions.jsonl").open(encoding="utf-8") as log:
         for line_no, line in enumerate(log, 1):
             result["rows"] += 1
@@ -49,6 +53,12 @@ def audit(folder: Path):
                     issues.append([line_no, "Gián đoạn thời gian"])
                 previous = stamp
                 held, events, mouse = row["keys"], row["events"], row["mouse"]
+                grab = row.get("t_grab_ms")
+                if grab is not None:
+                    start = row.get("t_grab_start_ms", stamp)
+                    if not stamp <= start <= grab or not np.isfinite(grab):
+                        raise ValueError("Mốc chụp không hợp lệ")
+                    captures.append(grab - start)
                 if not (
                     isinstance(held, list)
                     and all(isinstance(k, str) for k in held)
@@ -65,6 +75,14 @@ def audit(folder: Path):
                         and np.isfinite(t)
                     ):
                         raise ValueError("Sự kiện không hợp lệ")
+                    if grab is not None:
+                        event_lags.append(abs(grab - t))
+                        nearest.append(
+                            min(abs(grab - t), abs(prev_grab - t))
+                            if prev_grab is not None and grab - prev_grab <= 2000 / fps
+                            else abs(grab - t)
+                        )
+                prev_grab = grab
                 path = (folder / row["image"]).resolve()
                 if path.parent != folder.resolve():
                     raise ValueError("Ảnh ngoài phiên")
@@ -88,7 +106,20 @@ def audit(folder: Path):
             except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
                 result["errors"] += 1
                 issues.append([line_no, str(exc)])
-    return {**result, "held": keys, "press": down, "release": up, "issues": issues}
+
+    def p95(values):
+        return round(float(np.percentile(values, 95)), 3) if values else None
+
+    return {
+        **result,
+        "held": keys,
+        "press": down,
+        "release": up,
+        "issues": issues,
+        "grab_p95_ms": p95(captures),
+        "event_to_row_grab_p95_ms": p95(event_lags),
+        "event_to_nearest_grab_p95_ms": p95(nearest),
+    }
 
 
 def main():

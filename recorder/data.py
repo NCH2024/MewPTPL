@@ -7,6 +7,25 @@ from uuid import uuid4
 from config.settings import ROOT
 
 
+def save_detail(folder, image, row):
+    """Keep native pixels even for a tap released between two captures."""
+    if not any(
+        pressed and key in {"f", "e", "space", "mouse_left", "mouse_right", "tab"}
+        for _, key, pressed in row["events"]
+    ):
+        return 0
+    w, h = image.size
+    x, y = max(0, (w - 320) // 2), max(0, (h - 240) // 2)
+    rect = (x, y, min(x + 320, w), min(y + 240, h))
+    path = folder / "detail" / row["image"]
+    path.parent.mkdir(exist_ok=True)
+    image.crop(rect).save(path, quality=95, subsampling=0)
+    row["detail"] = path.relative_to(folder).as_posix()
+    row["detail_rect"] = rect
+    row["source_size"] = (w, h)
+    return path.stat().st_size
+
+
 class DataRecorder:
     def __init__(self, desktop, root=ROOT):
         self.desktop = desktop
@@ -24,6 +43,7 @@ class DataRecorder:
         self.key_frames = self.mouse_frames = 0
         self.last_motion = (0, 0)
         self.recovered = 0
+        self.missing_after_10s = False
         self.reset_inputs()
 
     def reset_inputs(self):
@@ -78,6 +98,7 @@ class DataRecorder:
                 self.error = ""
                 self.count = self.size = self.total = 0
                 self.key_frames = self.mouse_frames = self.recovered = 0
+                self.missing_after_10s = False
                 self.last_motion = (0, 0)
                 self.status = "Đang mở phiên"
                 self.start = time.perf_counter()
@@ -165,17 +186,31 @@ class DataRecorder:
                 self.desktop.capture() as camera,
                 (folder / "actions.jsonl").open("xb") as log,
             ):
+                deadline = time.perf_counter()
+                recorded_ms = 0.0
+                last = None
                 while not self.stop.is_set():
                     tick = time.perf_counter()
                     row = self.sample()
                     if row is not None:
                         rect = self.desktop.rect(self.target)
+                        row["t_grab_start_ms"] = self.elapsed()
                         image = self.desktop.grab(camera, rect)
-                        if self.desktop.focus(
-                            self.target
-                        ) and rect == self.desktop.rect(self.target):
-                            image.thumbnail((960, 540))
+                        row["t_grab_ms"] = self.elapsed()
+                        if (
+                            not self.stop.is_set()
+                            and not self.paused
+                            and self.desktop.focus(self.target)
+                            and rect == self.desktop.rect(self.target)
+                        ):
                             row["image"] = f"{self.count:07}.jpg"
+                            extra = save_detail(folder, image, row)
+                            image.thumbnail((960, 540))
+                            if last is not None:
+                                recorded_ms += min(
+                                    row["t_grab_ms"] - last, 2000 / self.fps
+                                )
+                            last = row["t_grab_ms"]
                             path = folder / row["image"]
                             image.save(path, quality=82)
                             log.write(
@@ -186,14 +221,20 @@ class DataRecorder:
                                 self.count += 1
                                 if row["keys"] or row["events"]:
                                     self.key_frames += 1
+                                if recorded_ms >= 10000 and not self.key_frames:
+                                    self.missing_after_10s = True
                                 if any(row["mouse"]):
                                     self.mouse_frames += 1
                                     self.last_motion = tuple(row["mouse"])
-                                self.size += path.stat().st_size
+                                self.size += path.stat().st_size + extra
                                 self.total = self.size + log.tell()
                                 if not self.paused and not self.stop.is_set():
                                     self.status = "Đang ghi"
-                    self.stop.wait(max(0, 1 / self.fps - (time.perf_counter() - tick)))
+                    else:
+                        last = None
+                    # Account for the Windows timer overshoot without catch-up bursts.
+                    deadline = max(deadline + 1 / self.fps, tick + 0.75 / self.fps)
+                    self.stop.wait(max(0, deadline - time.perf_counter()))
         except Exception as exc:  # noqa: BLE001 - surface platform errors from worker callbacks
             with self.lock:
                 self.command("stop")

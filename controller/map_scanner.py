@@ -10,35 +10,9 @@ from PIL import Image
 
 from config.preferences import PROFILES
 from safety.atlas import MAX_VIEWS, check_cancel
-from safety.planet import normalized
+from safety.planet import map_controls, normalized, slider
 
 SCANS = PROFILES / "scans"
-
-
-def slider(frame):
-    """Read the gold thumb on the left zoom track in 960x540 coordinates."""
-    hsv = cv.cvtColor(frame[182:314, 23:48], cv.COLOR_RGB2HSV)
-    gold = cv.inRange(hsv, (12, 100, 165), (29, 255, 255))
-    # The filled rail (18 px) joins the thumb (25 px) at higher zoom.
-    # Only the thumb spans both shoulders, regardless of the rail's length.
-    left = np.count_nonzero(gold[:, :4], axis=1)
-    right = np.count_nonzero(gold[:, -4:], axis=1)
-    wide = (left >= 2) & (right >= 2) & (np.count_nonzero(gold, axis=1) >= 20)
-    edges = np.flatnonzero(np.diff(np.r_[False, wide, False]))
-    centers = [
-        (start + end) // 2
-        for start, end in edges.reshape(-1, 2)
-        if 7 <= end - start <= 21
-    ]
-    if len(centers) != 1:
-        return None
-    y = int(centers[0])
-    if not 198 <= 182 + y <= 298:
-        return None
-    # Reject short horizontal streaks without the rounded top and bottom.
-    if not (gold[y - 10, 12] and gold[y + 10, 12]):
-        return None
-    return 182 + y
 
 
 def thumbnail(frame):
@@ -172,7 +146,7 @@ class MapScanner:
         missing_thumb = 0
         for _ in range(36):
             self.guard(0.12)
-            frame = normalized(self.capture())
+            frame = map_controls(self.capture())
             thumb = slider(frame) if frame is not None else None
             if thumb is None:
                 if frame is not None:
@@ -201,7 +175,7 @@ class MapScanner:
                 return frame
         if missing_thumb >= 3:
             raise RuntimeError(
-                "Đã thấy bản đồ M nhưng không đọc được mức zoom. Để thanh zoom bên trái hiển thị trọn vẹn rồi thử lại."
+                "Chưa xác nhận được bản đồ M. Để thanh zoom bên trái hiển thị trọn vẹn rồi thử lại."
             )
         raise RuntimeError(
             "Không thấy bản đồ M ổn định. Mở M ở 16:9, zoom tối đa rồi quét lại."

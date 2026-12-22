@@ -7,7 +7,39 @@ from PIL import Image
 from safety.atlas import MAX_VIEWS, Atlas, check_cancel, compose
 
 
+def slider(frame):
+    """Read the gold thumb on the left zoom track in 960x540 coordinates."""
+    hsv = cv.cvtColor(frame[182:314, 23:48], cv.COLOR_RGB2HSV)
+    gold = cv.inRange(hsv, (12, 100, 165), (29, 255, 255))
+    # The filled rail (18 px) joins the thumb (25 px) at higher zoom.
+    # Only the thumb spans both shoulders, regardless of the rail's length.
+    left = np.count_nonzero(gold[:, :4], axis=1)
+    right = np.count_nonzero(gold[:, -4:], axis=1)
+    wide = (left >= 2) & (right >= 2) & (np.count_nonzero(gold, axis=1) >= 20)
+    edges = np.flatnonzero(np.diff(np.r_[False, wide, False]))
+    centers = [
+        (start + end) // 2
+        for start, end in edges.reshape(-1, 2)
+        if 7 <= end - start <= 21
+    ]
+    if len(centers) != 1:
+        return None
+    y = int(centers[0])
+    if not 198 <= 182 + y <= 298:
+        return None
+    # Reject short horizontal streaks without the rounded top and bottom.
+    if not (gold[y - 10, 12] and gold[y + 10, 12]):
+        return None
+    return 182 + y
+
+
 def normalized(rgb):
+    frame = map_controls(rgb)
+    return frame if frame is not None and slider(frame) is not None else None
+
+
+def map_controls(rgb):
+    """Check the fixed buttons before testing the track, even at full zoom."""
     h, w = rgb.shape[:2]
     if abs(w / h - 16 / 9) > 0.04:
         return None
@@ -22,6 +54,10 @@ def normalized(rgb):
         62 <= light(35, 167) <= 145
         and 22 <= light(35, 328) <= 75
         and light(917, 31) > 150
+        # The minus sign is a horizontal stroke on a dark circular button.
+        # Watering controls can match all three bright counts and the gold thumb.
+        and (gray[320:336, 27:43] > 203).sum(axis=1).max() >= 9
+        and np.median(gray[317:339, 24:46]) < 140
     ):
         return frame
     return None

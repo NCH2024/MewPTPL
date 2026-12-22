@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from ai.dataset import MEAN, STD
+from ai.geometry import Letterbox
 from ai.inference import session
 from config.preferences import DATA
 from safety.planet import normalized
@@ -138,13 +139,30 @@ class RegionModel:
             or len(set(self.labels)) != len(self.labels)
         ):
             raise ValueError("Cấu hình nhận diện không tương thích")
+        self.legacy = "preprocess" not in meta
+        if meta.get("preprocess", "letterbox") != "letterbox":
+            raise ValueError("Sai cách tiền xử lý mô hình vùng")
         self.net = session(folder / "objects.onnx")
 
     def detect(self, rgb):
-        image = cv.resize(rgb, (448, 256), interpolation=cv.INTER_AREA)
+        layout = Letterbox.fit(rgb.shape)
+        # Original R03 weights learned a slight vertical stretch on PC.
+        old_pc = self.legacy and abs(rgb.shape[1] / rgb.shape[0] - 16 / 9) < 0.01
+        image = (
+            cv.resize(rgb, (448, 256), interpolation=cv.INTER_AREA)
+            if old_pc
+            else layout.apply(rgb)
+        )
         tensor = (image.astype(np.float32) / 255 - MEAN) / STD
         maps = self.net.run(["regions"], {"frames": tensor.transpose(2, 0, 1)[None]})[0]
-        return decode_regions(self.labels, maps[0])
+        boxes = decode_regions(self.labels, maps[0])
+        if old_pc:
+            return boxes
+        return [
+            Box(b.label, coords, b.score)
+            for b in boxes
+            if (coords := layout.restore(b.bounds)) is not None
+        ]
 
 
 class Detector:
@@ -164,13 +182,18 @@ class Detector:
         paths = (
             p for p in sorted(root.glob("*/*.png")) if p.parent.name not in replaced
         )
-        for path in list(paths)[:48]:
+        world_count = 0
+        for path in paths:
+            label = path.parent.name
+            hud = label.startswith("HUD ")
+            if not hud and world_count >= 48:
+                continue
             with Image.open(path) as image:
                 if not (16 <= image.width <= 600 and 12 <= image.height <= 450):
                     continue
                 rgb = np.asarray(image.convert("RGB"))
-            label = path.parent.name
-            hud = label.startswith("HUD ")
+            if not hud:
+                world_count += 1
             if label == "HUD Tên" and rgb.shape[0] <= 32:
                 mask = self.letters(rgb)
                 if mask.std() > 20:
@@ -275,4 +298,4 @@ class Detector:
             if b.label not in seen:
                 other.append(b)
                 seen.add(b.label)
-        return tuple((important + objects + list(extras) + other)[:12])
+        return tuple((important + other + objects + list(extras))[:12])

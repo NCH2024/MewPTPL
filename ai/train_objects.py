@@ -18,6 +18,7 @@ from torch.nn import functional as F
 from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
 
 from ai.dataset import MEAN, STD
+from ai.geometry import Letterbox
 from config.settings import ROOT
 
 WIDTH, HEIGHT = 448, 256
@@ -59,9 +60,21 @@ class Regions(nn.Module):
         return self.head(self.encode(frames)).sigmoid()
 
 
+def aligned(image, boxes, count):
+    layout = Letterbox.fit(image.shape, (WIDTH, HEIGHT))
+    targets = []
+    for k, x, y, u, v in boxes:
+        if not (0 <= k < count and 0 <= x < u <= 320 and 0 <= y < v <= 180):
+            raise ValueError("Invalid training box")
+        l, t, r, b = layout.project((x / 320, y / 180, u / 320, v / 180))
+        targets.append([k, l * 320, t * 180, r * 320, b * 180])
+    return layout.apply(image), targets
+
+
 def example(image, boxes, count, augment, partner=None):
+    image, boxes = aligned(image, boxes, count)
     if augment and partner is not None:
-        other_img, other_boxes = partner
+        other_img, other_boxes = aligned(*partner, count)
         h1, w1 = image.shape[:2]
         hw, hh = w1 // 2, h1 // 2
         # Neutral ambient canvas avoids teaching unlabeled background objects as negatives.
@@ -75,16 +88,14 @@ def example(image, boxes, count, augment, partner=None):
             other_img, (hw, hh), interpolation=cv.INTER_AREA
         )
         merged = [
-            [k, x * 0.5, 45 + y * 0.5, u * 0.5, 45 + v * 0.5]
-            for k, x, y, u, v in boxes
+            [k, x * 0.5, 45 + y * 0.5, u * 0.5, 45 + v * 0.5] for k, x, y, u, v in boxes
         ] + [
             [k, 160 + x * 0.5, 45 + y * 0.5, 160 + u * 0.5, 45 + v * 0.5]
             for k, x, y, u, v in other_boxes
         ]
         image, boxes = canvas, merged
     zoom = random.uniform(0.70, 1.25) if augment else 1.0
-    aspect = random.uniform(0.92, 1.08) if augment else 1.0
-    zx, zy = zoom * aspect, zoom / aspect
+    zx = zy = zoom
     dx = random.uniform(-0.18, 0.18) if augment else 0.0
     dy = random.uniform(-0.10, 0.10) if augment else 0.0
     left, top = (1 - zx) / 2 + dx, (1 - zy) / 2 + dy
@@ -92,7 +103,11 @@ def example(image, boxes, count, augment, partner=None):
     mat = np.float32(
         [[WIDTH * zx / w, 0, left * WIDTH], [0, HEIGHT * zy / h, top * HEIGHT]]
     )
-    img = cv.warpAffine(image, mat, (WIDTH, HEIGHT), borderMode=cv.BORDER_REPLICATE)
+    img = (
+        cv.warpAffine(image, mat, (WIDTH, HEIGHT), borderValue=(114, 114, 114))
+        if augment
+        else image
+    )
     target = np.zeros((count, HEIGHT // 8, WIDTH // 8), np.float32)
     gw, gh = WIDTH // 8, HEIGHT // 8
     for k, x, y, u, v in boxes:
@@ -211,7 +226,9 @@ def train(annotations, out, epochs=16, copies=7):
         print(epoch + 1, avg_loss, flush=True)
         if avg_loss < best_loss:
             best_loss = avg_loss
-            best_head = {k: v.detach().clone() for k, v in net.head.state_dict().items()}
+            best_head = {
+                k: v.detach().clone() for k, v in net.head.state_dict().items()
+            }
         if epoch + 1 in (6, 10, epochs):
             torch.save(net.head.state_dict(), out / f"head-{epoch + 1}.pt")
     if best_head is not None:
@@ -240,7 +257,10 @@ def export(net, labels, out, sample):
     pred = session(path).run(None, {"frames": sample.numpy()})[0]
     np.testing.assert_allclose(pred, net(sample).numpy(), atol=1e-4, rtol=1e-3)
     (out / "objects.json").write_text(
-        json.dumps({"labels": labels, "size": [WIDTH, HEIGHT]}, ensure_ascii=False),
+        json.dumps(
+            {"labels": labels, "size": [WIDTH, HEIGHT], "preprocess": "letterbox"},
+            ensure_ascii=False,
+        ),
         encoding="utf8",
     )
     print("Verified ONNX", path, flush=True)

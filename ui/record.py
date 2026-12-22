@@ -71,13 +71,21 @@ class Record:
             f"Ảnh có phím / nút chuột: {keys:,}   •   Rê: {mouse:,}\n"
             f"Δ chuột {delta}   •   Bổ sung: {recovered}"
         )
-        self.warning.visible = not keys and (
-            n >= 5 * rt.rec.fps or (n > 0 and not active)
+        self.warning.visible = (
+            rt.rec.missing_after_10s
+            or not keys
+            and (n >= 5 * rt.rec.fps or (n > 0 and not active))
         )
         self.warning.value = (
             "Chưa ghi được phím hoặc nút chuột. Thử giữ W trong game rồi kiểm tra lại. "
             "Phiên trống sẽ bị bỏ qua khi học."
         )
+        if rt.rec.missing_after_10s:
+            self.warning.value = "10 giây đầu chưa có phím hoặc nút chuột. " + (
+                "Đã có tín hiệu sau đó. Kiểm tra lại đoạn đầu."
+                if keys
+                else "Thử giữ W và kiểm tra bộ đếm trước khi ghi tiếp."
+            )
         self.target.disabled = self.refresh.disabled = self.fps.disabled = rt.busy
         self.record.disabled = (rt.busy and not active) or self.app.preview
         self.pause.disabled = not active

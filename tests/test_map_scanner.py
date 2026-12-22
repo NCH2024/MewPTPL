@@ -56,6 +56,8 @@ class Globe(Desktop):
             return frame
         for x, y, h in ((35, 167, 7), (35, 328, 3), (917, 31, 14)):
             frame[y - 7 : y - 7 + h, x - 7 : x + 7] = 255
+        frame[317:339, 24:46] = 40
+        frame[326:330, 29:41] = 255
         frame[182:314, 23:48] = 40
         # The game fills the track from the thumb down to its lower endpoint.
         frame[self.zoom : 295, 26:44] = (245, 200, 99)
