@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from ai.dataset import is_holdout
 from config.settings import ROOT
 from safety.planet import normalized
 
@@ -126,6 +127,7 @@ def main():
     sessions = {
         path.parent.name: audit(path.parent)
         for path in sorted(ROOT.glob("*/actions.jsonl"))
+        if not is_holdout(path.parent)
     }
     if not sessions:
         raise SystemExit("Không có phiên ghi.")
@@ -146,6 +148,13 @@ def main():
         )
     for name, s in sessions.items():
         lines.extend(["", f"## {name}", ""])
+        for field, title in [
+            ("grab_p95_ms", "P95 thời gian chụp"),
+            ("event_to_row_grab_p95_ms", "P95 sự kiện đến ảnh cùng dòng"),
+            ("event_to_nearest_grab_p95_ms", "P95 sự kiện đến ảnh gần nhất"),
+        ]:
+            if s[field] is not None:
+                lines.append(f"- {title} — {s[field]} ms")
         for field, title in [
             ("held", "Số ảnh giữ phím hoặc nút"),
             ("press", "Số lần nhấn"),

@@ -125,7 +125,7 @@ def decode_regions(labels, maps):
 
 
 class RegionModel:
-    def __init__(self, folder):
+    def __init__(self, folder, cuda=False):
         meta = json.loads((folder / "objects.json").read_text(encoding="utf8"))
         self.labels = meta["labels"]
         if (
@@ -142,7 +142,11 @@ class RegionModel:
         self.legacy = "preprocess" not in meta
         if meta.get("preprocess", "letterbox") != "letterbox":
             raise ValueError("Sai cách tiền xử lý mô hình vùng")
-        self.net = session(folder / "objects.onnx")
+        self.net = (
+            session(folder / "objects.onnx", True)
+            if cuda
+            else session(folder / "objects.onnx")
+        )
 
     def detect(self, rgb):
         layout = Letterbox.fit(rgb.shape)
@@ -168,12 +172,14 @@ class RegionModel:
 class Detector:
     """Learned regions for gameplay and template matching for icons and extra classes."""
 
-    def __init__(self, root: Path = TEMPLATES):
+    def __init__(self, root: Path = TEMPLATES, *, cuda=False, hud_only=False):
         folder = root / "regions"
         self.regions = None
         replaced = set()
-        if (folder / "objects.onnx").exists() or (folder / "objects.json").exists():
-            self.regions = RegionModel(folder)
+        if not hud_only and (
+            (folder / "objects.onnx").exists() or (folder / "objects.json").exists()
+        ):
+            self.regions = RegionModel(folder, cuda)
             replaced.update(self.regions.labels)
             if "Luống hoa" in replaced:
                 replaced.update(("Hoa", "Hướng dương"))
@@ -186,6 +192,10 @@ class Detector:
         for path in paths:
             label = path.parent.name
             hud = label.startswith("HUD ")
+            if hud_only and (
+                not hud or label in {"HUD Tên", "HUD Ba lô", "HUD Nhiệm vụ"}
+            ):
+                continue
             if not hud and world_count >= 48:
                 continue
             with Image.open(path) as image:

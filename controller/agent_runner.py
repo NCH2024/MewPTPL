@@ -189,7 +189,7 @@ class AgentRunner:
                     and hasattr(self.desktop, "GameOverlay")
                 ):
                     if prefs.overlay_boxes:
-                        detector = Detector()
+                        detector = Detector(cuda=True) if cuda else Detector()
                     overlay = self.desktop.GameOverlay(
                         self.desktop, rect, focus, self.stop
                     )
@@ -303,9 +303,7 @@ class AgentRunner:
             elapsed = time.monotonic() - tick
             timings.append(elapsed * 1000)
             fps = 0 if last is None else 1 / max(0.001, tick - last)
-            objects = (
-                format_objects(ctx.tracks, boxes, detector) if detector else ""
-            )
+            objects = format_objects(ctx.tracks, boxes, detector) if detector else ""
             if overlay:
                 overlay.check()
                 if not focus():
@@ -365,7 +363,7 @@ class AgentRunner:
                 raise ValueError("Phiên ghi rỗng")
             safety = SafetyManager(prefs)
             policy = Inference(model_folder, cuda)
-            detector = Detector()
+            detector = Detector(cuda=True) if cuda else Detector()
             tracker = Tracker()
             timings = deque(maxlen=60)
             previous = Action()
@@ -377,14 +375,15 @@ class AgentRunner:
                     return
                 tick = time.monotonic()
                 img_path = (session_folder / row["image"]).resolve()
-                if img_path.parent != session_folder.resolve() or not img_path.is_file():
+                if (
+                    img_path.parent != session_folder.resolve()
+                    or not img_path.is_file()
+                ):
                     raise ValueError(f"Thiếu ảnh {row.get('image')}")
                 with Image.open(img_path) as im:
                     rgb = np.asarray(im.convert("RGB"))
                 rec_held = frozenset(row.get("keys", ()))
-                rec_taps = frozenset(
-                    k for _, k, down in row.get("events", ()) if down
-                )
+                rec_taps = frozenset(k for _, k, down in row.get("events", ()) if down)
                 rec_mouse = tuple(row.get("mouse", (0, 0)))
                 rec_action = Action(rec_held, rec_taps, rec_mouse)
 

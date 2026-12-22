@@ -2,6 +2,7 @@ import asyncio
 
 import flet as ft
 
+from recorder.data import SESSION_TYPES
 from ui.components import RED, button, card, choice, label, note, section
 
 
@@ -17,6 +18,8 @@ class Record:
             str(app.prefs.fps),
         )
         self.target.on_change = self.fps.on_change = self.configure
+        self.purpose = choice("Loại phiên ghi", list(SESSION_TYPES.items()), "normal")
+        self.purpose.on_change = self.configure
         self.refresh = ft.IconButton(
             ft.Icons.REFRESH, tooltip="Tìm cửa sổ", on_click=self.scan
         )
@@ -45,12 +48,21 @@ class Record:
 
     async def configure(self, e):
         rt = self.app.runtime
+        if (
+            e is not None
+            and e.control is self.purpose
+            and self.purpose.value in {"trees", "flowers", "holdout"}
+        ):
+            self.fps.value = "10"
         fps = int(self.fps.value)
-        if rt.busy or not rt.rec.configure(self.choices.get(self.target.value), fps):
+        if rt.busy or not rt.rec.configure(
+            self.choices.get(self.target.value), fps, self.purpose.value
+        ):
             self.target.value = next(
                 (k for k, v in self.choices.items() if v == rt.rec.target), None
             )
             self.fps.value = str(rt.rec.fps)
+            self.purpose.value = rt.rec.purpose
         elif self.app.prefs.fps != fps:
             self.app.prefs.fps = fps
             await self.app.save()
@@ -87,6 +99,7 @@ class Record:
                 else "Thử giữ W và kiểm tra bộ đếm trước khi ghi tiếp."
             )
         self.target.disabled = self.refresh.disabled = self.fps.disabled = rt.busy
+        self.purpose.disabled = rt.busy
         self.record.disabled = (rt.busy and not active) or self.app.preview
         self.pause.disabled = not active
         a, b = ("F7", "F6") if self.app.prefs.alternate else ("F9", "F8")
@@ -95,10 +108,14 @@ class Record:
         self.hint.value = (
             f"Chọn game rồi chuyển sang cửa sổ đó. Nhấn {a} để ghi và F10 để dừng ngay."
         )
+        if self.purpose.value in {"trees", "flowers", "holdout"}:
+            self.hint.value += "\nGhi 4–6 phút ở 10 FPS. Điền kết quả vào NHAT_KY_PHIEN.csv sau khi dừng."
+            if self.purpose.value == "holdout":
+                self.hint.value += " Phiên này được khóa và loại khỏi tập học."
 
     def controls(self):
         return [
-            card(ft.Row([self.target, self.refresh]), self.fps),
+            card(ft.Row([self.target, self.refresh]), self.fps, self.purpose),
             card(
                 section("Phiên ghi", ft.Icons.FIBER_MANUAL_RECORD, "#EF6776"),
                 self.status,

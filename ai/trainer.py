@@ -47,6 +47,7 @@ def train(
     progress(f"Nạp {kind} · {device} · {len(trainset)} train / {len(valset)} val")
     net = Policy(kind).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=0.001)
+    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda")
     binary = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weight, device=device))
     camera = nn.SmoothL1Loss(beta=0.1)
     output.mkdir(parents=True, exist_ok=True)
@@ -76,14 +77,18 @@ def train(
                             history.to(device),
                             labels.to(device),
                         )
-                        logits, motion = net(x, h)
-                        loss = binary(logits, y[:, :N]) + camera(motion, y[:, N:])
+                        with torch.amp.autocast(
+                            "cuda", enabled=training and device.type == "cuda"
+                        ):
+                            logits, motion = net(x, h)
+                            loss = binary(logits, y[:, :N]) + camera(motion, y[:, N:])
                         if not torch.isfinite(loss):
                             raise ValueError("Loss không hữu hạn")
                         if training:
                             opt.zero_grad()
-                            loss.backward()
-                            opt.step()
+                            scaler.scale(loss).backward()
+                            scaler.step(opt)
+                            scaler.update()
                             if i % 20 == 0:
                                 progress(
                                     f"Epoch {epoch + 1}/{epochs} · {i + 1}/{len(loader)}"
@@ -155,6 +160,7 @@ def train(
         fps = int(np.median([w[-1].fps for w in trainset.windows]))
         meta = {
             "version": 1,
+            "pilot": True,
             "kind": kind,
             "columns": COLUMNS,
             "length": LENGTH,

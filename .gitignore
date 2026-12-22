@@ -1,4 +1,5 @@
 .venv/
+.venv-cu126/
 __pycache__/
 .ruff_cache/
 datasets/

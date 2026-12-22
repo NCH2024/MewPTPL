@@ -11,6 +11,7 @@ TOOLS = {
     "HUD Rìu": "Rìu",
     "HUD Tưới": "Tưới",
     "HUD Cần câu": "Cần câu",
+    "HUD Vợt": "Vợt",
     "HUD Tay không": "Tay không",
 }
 PICKUPS = {"Khúc gỗ", "Mảnh gỗ"}

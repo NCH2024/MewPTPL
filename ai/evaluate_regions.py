@@ -9,6 +9,7 @@ from PIL import Image
 
 from ai.dataset import is_holdout
 from config.settings import ROOT
+from overlay.centers import CenterDetector
 from overlay.detection import Detector
 from overlay.render import Frame, draw, rectangles
 
@@ -43,14 +44,31 @@ def metrics(tp, proposed, actual):
     }
 
 
-def evaluate(path, output):
+def evaluate(path, output, candidate=None, cuda=False, replace=()):
     items = json.loads(path.read_text(encoding="utf8"))
     output.mkdir(parents=True, exist_ok=True)
-    detector = Detector()
+    if replace and not candidate:
+        raise ValueError("Cần mô hình thử nghiệm để so sánh theo lớp")
+    baseline = None
+    if candidate:
+        detector = CenterDetector(candidate, cuda)
+    else:
+        detector = Detector(cuda=True) if cuda else Detector()
     try:
-        if not detector.regions:
+        if candidate:
+            labels = detector.labels
+            if replace:
+                baseline = Detector(cuda=cuda)
+                if (
+                    not baseline.regions
+                    or labels != baseline.regions.labels
+                    or not set(replace) <= set(labels)
+                ):
+                    raise ValueError("Các lớp nhận diện không khớp")
+        elif not detector.regions:
             raise ValueError("Cần cài mô hình vùng trước khi chấm")
-        labels = detector.regions.labels
+        else:
+            labels = detector.regions.labels
         counts = {label: [0, 0, 0] for label in labels}
         records = []
         seen = set()
@@ -59,6 +77,11 @@ def evaluate(path, output):
             if (
                 not source.is_relative_to(ROOT.resolve())
                 or source in seen
+                or (
+                    candidate
+                    and source.relative_to(ROOT.resolve()).parts[0]
+                    in detector.used_sessions
+                )
                 or any(
                     is_holdout(p) for p in source.parents if p.parent == ROOT.resolve()
                 )
@@ -73,6 +96,12 @@ def evaluate(path, output):
             with Image.open(source) as img:
                 rgb = img.convert("RGB")
             boxes = detector.detect(np.asarray(rgb))
+            if baseline:
+                boxes = [b for b in boxes if b.label in replace] + [
+                    b
+                    for b in baseline.detect(np.asarray(rgb))
+                    if b.label not in replace
+                ]
             objects = [b for b in boxes if b.label in labels]
             rects = rectangles(objects, (320, 180))
             results = {}
@@ -105,11 +134,18 @@ def evaluate(path, output):
         return summary
     finally:
         detector.close()
+        if baseline:
+            baseline.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("annotations", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--cuda", action="store_true")
+    parser.add_argument("--replace", nargs="+", default=())
     args = parser.parse_args()
-    print(evaluate(args.annotations, args.output))
+    print(
+        evaluate(args.annotations, args.output, args.candidate, args.cuda, args.replace)
+    )

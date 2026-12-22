@@ -30,10 +30,14 @@ def session(path, cuda=False):
     import onnxruntime as ort
 
     opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     opts.intra_op_num_threads = 2
     providers = ["CPUExecutionProvider"]
     if cuda and "CUDAExecutionProvider" in ort.get_available_providers():
-        providers.insert(0, "CUDAExecutionProvider")
+        ort.preload_dlls()
+        opts.intra_op_num_threads = 1
+        # Keep FP32 decision thresholds consistent with the CPU environment.
+        providers.insert(0, ("CUDAExecutionProvider", {"use_tf32": "0"}))
     return ort.InferenceSession(str(path), sess_options=opts, providers=providers)
 
 

@@ -1,3 +1,4 @@
+import csv
 import json
 import threading
 import time
@@ -6,10 +7,64 @@ from uuid import uuid4
 
 from config.settings import ROOT
 
+SESSION_TYPES = {
+    "normal": "Thông thường",
+    "trees": "Cây và vật rơi",
+    "flowers": "Hoa, tưới và đổi công cụ",
+    "detail": "Cá và bọ · ảnh tâm mỗi khung",
+    "holdout": "Hỗn hợp · khóa kiểm thử",
+}
 
-def save_detail(folder, image, row):
+
+def journal(folder, purpose, seconds):
+    groups = {"trees": "B", "flowers": "C", "holdout": "D"}
+    if purpose not in groups:
+        return
+    path = folder.parent / "NHAT_KY_PHIEN.csv"
+    header = [
+        "Nhóm",
+        "Tên thư mục phiên",
+        "Từ giây",
+        "Đến giây",
+        "Hoạt động",
+        "Công cụ",
+        "Dấu hiệu trước thao tác",
+        "Kết quả thực tế",
+        "Lỗi hoặc tình huống bỏ qua",
+        "Ghi chú",
+        "Mục đích",
+    ]
+    with path.open("a+", encoding="utf8", newline="") as f:
+        writer = csv.writer(f)
+        if not f.tell():
+            writer.writerow(header)
+        else:
+            f.seek(0)
+            prior = f.read()
+            if next(csv.reader(prior.lstrip("\ufeff").splitlines()), None) != header:
+                raise ValueError("Tiêu đề nhật ký khác mẫu, cần điền thủ công")
+            if not prior.endswith(("\r", "\n")):
+                f.write("\n")
+        writer.writerow(
+            [
+                groups[purpose],
+                folder.name,
+                0,
+                round(seconds, 2),
+                SESSION_TYPES[purpose],
+                "",
+                "",
+                "",
+                "",
+                "Cần ghi kết quả thật",
+                "Kiểm thử độc lập" if purpose == "holdout" else "Thu mẫu",
+            ]
+        )
+
+
+def save_detail(folder, image, row, continuous=False):
     """Keep native pixels even for a tap released between two captures."""
-    if not any(
+    if not continuous and not any(
         pressed and key in {"f", "e", "space", "mouse_left", "mouse_right", "tab"}
         for _, key, pressed in row["events"]
     ):
@@ -36,6 +91,7 @@ class DataRecorder:
         self.stop.set()
         self.target = None
         self.fps = 8
+        self.purpose = "normal"
         self.paused = False
         self.count = self.size = self.total = 0
         self.status = "Sẵn sàng"
@@ -68,12 +124,15 @@ class DataRecorder:
         with self.lock:
             return self.key_frames, self.mouse_frames, self.last_motion, self.recovered
 
-    def configure(self, target, fps):
+    def configure(self, target, fps, purpose="normal"):
         with self.lock:
             if self.worker and self.worker.is_alive():
                 return False
             if not 5 <= fps <= 10:
                 raise ValueError("FPS")
+            if purpose not in SESSION_TYPES:
+                raise ValueError("Loại phiên không hợp lệ")
+            self.purpose = purpose
             self.target, self.fps = target, fps
             return True
 
@@ -182,12 +241,31 @@ class DataRecorder:
                 datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8]
             )
             folder.mkdir(parents=True)
+            if self.purpose == "holdout":
+                shelf = self.root / "holdout"
+                shelf.mkdir(exist_ok=True)
+                # Fail closed before creating a log that could be discovered by training.
+                (shelf / (folder.name + ".txt")).write_text(
+                    "Kiểm thử hỗn hợp, không học hay chọn ngưỡng.", encoding="utf8"
+                )
+            (folder / "session.json").write_text(
+                json.dumps(
+                    {
+                        "purpose": self.purpose,
+                        "fps": self.fps,
+                        "label": SESSION_TYPES[self.purpose],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf8",
+            )
             with (
                 self.desktop.capture() as camera,
                 (folder / "actions.jsonl").open("xb") as log,
             ):
                 deadline = time.perf_counter()
                 recorded_ms = 0.0
+                row_end_ms = 0
                 last = None
                 while not self.stop.is_set():
                     tick = time.perf_counter()
@@ -204,7 +282,9 @@ class DataRecorder:
                             and rect == self.desktop.rect(self.target)
                         ):
                             row["image"] = f"{self.count:07}.jpg"
-                            extra = save_detail(folder, image, row)
+                            extra = save_detail(
+                                folder, image, row, self.purpose == "detail"
+                            )
                             image.thumbnail((960, 540))
                             if last is not None:
                                 recorded_ms += min(
@@ -217,6 +297,7 @@ class DataRecorder:
                                 (json.dumps(row, separators=(",", ":")) + "\n").encode()
                             )
                             log.flush()
+                            row_end_ms = row["t_grab_ms"]
                             with self.lock:
                                 self.count += 1
                                 if row["keys"] or row["events"]:
@@ -235,6 +316,8 @@ class DataRecorder:
                     # Account for the Windows timer overshoot without catch-up bursts.
                     deadline = max(deadline + 1 / self.fps, tick + 0.75 / self.fps)
                     self.stop.wait(max(0, deadline - time.perf_counter()))
+            if self.count:
+                journal(folder, self.purpose, row_end_ms / 1000)
         except Exception as exc:  # noqa: BLE001 - surface platform errors from worker callbacks
             with self.lock:
                 self.command("stop")
